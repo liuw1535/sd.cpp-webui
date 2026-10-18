@@ -10,6 +10,7 @@ FOLDER_CONFIG = {
     'unet_dir': "UNET folder",
     'vae_dir': "VAE folder",
     'txt_enc_dir': "Text encoders folder",
+    'tokenizer_dir': "Tokenizer folder",
     'emb_dir': "Embeddings folder",
     'lora_dir': "Lora folder",
     'taesd_dir': "TAESD folder",
@@ -18,7 +19,9 @@ FOLDER_CONFIG = {
     'cnnet_dir': "ControlNet folder",
     'txt2img_dir': "txt2img outputs folder",
     'img2img_dir': "img2img outputs folder",
-    'any2video_dir': "any2video output folder",
+    'imgedit_dir': "imgedit outputs folder",
+    'any2video_dir': "any2video outputs folder",
+    'upscale_dir': "upscale outputs folder",
 }
 
 

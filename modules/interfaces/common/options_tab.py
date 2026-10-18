@@ -16,6 +16,7 @@ from modules.ui.generation_settings import (
 )
 from modules.ui.folder_settings import create_folders_opt_ui
 from modules.ui.performance import create_performance_ui
+from modules.ui.deprecated import create_deprecated_ui
 from modules.ui.taesd import create_taesd_ui
 from modules.ui.vae_tiling import create_vae_tiling_ui
 from modules.ui.cache import create_cache_ui
@@ -56,9 +57,12 @@ OPTION_KEY_MAP = {
     'in_predict': 'def_predict',
     'in_lora_apply': 'def_lora_apply',
     'in_output': 'def_output',
+    'in_output_begin_idx': 'def_output_begin_idx',
+    'in_disable_img_metadata': 'def_disable_img_metadata',
+    'in_compression_quality': 'def_compression_quality',
     'in_mmap': 'def_mmap',
     'in_color': 'def_color',
-    'in_verbose': 'def_verbose',
+    'in_log_level': 'def_log_level',
 
     # Preview
     'in_preview_bool': 'def_preview_bool',
@@ -69,14 +73,52 @@ OPTION_KEY_MAP = {
 
     # Performance
     'in_threads': 'def_threads',
-    'in_max_vram': 'def_max_vram',
+    'in_max_vram_table': 'def_max_vram_table',
     'in_backend_table': 'def_backend_table',
     'in_params_backend_table': 'def_params_backend_table',
+    'in_eager_load': 'def_eager_load',
     'in_flash_attn': 'def_flash_attn',
     'in_diffusion_fa': 'def_diffusion_fa',
     'in_diffusion_conv_direct': 'def_diffusion_conv_direct',
     'in_vae_conv_direct': 'def_vae_conv_direct',
     'in_force_sdxl_vae_conv_scale': 'def_force_sdxl_vae_conv_scale',
+    'in_auto_fit': 'def_auto_fit',
+    'in_sage_attn': 'def_sage_attn',
+    'in_split_modes': 'def_split_modes',
+    'in_rpc_servers': 'def_rpc_servers',
+    'in_conditioning_cache_size': 'def_conditioning_cache_size',
+    'in_disable_prefetch': 'def_disable_prefetch',
+    'in_disable_segmented_compute': 'def_disable_segmented_compute',
+    'in_offload_to_cpu': 'def_offload_to_cpu',
+    'in_clip_on_cpu': 'def_clip_on_cpu',
+    'in_vae_on_cpu': 'def_vae_on_cpu',
+    'in_control_net_cpu': 'def_control_net_cpu',
+    'in_linear_scale': 'def_linear_scale',
+    'in_attn_scale': 'def_attn_scale',
+
+    # HiRes
+    'in_hires_upscaler': 'def_hires_upscaler',
+    'in_hires_scale': 'def_hires_scale',
+    'in_hires_width': 'def_hires_width',
+    'in_hires_height': 'def_hires_height',
+    'in_hires_steps': 'def_hires_steps',
+    'in_hires_denoising_strength': 'def_hires_denoising_strength',
+    'in_hires_sigmas': 'def_hires_sigmas',
+    'in_hires_upscale_tile_size': 'def_hires_upscale_tile_size',
+
+    # Model Arguments
+    'in_chroma_use_dit_mask': 'def_chroma_use_dit_mask',
+    'in_chroma_use_t5_mask': 'def_chroma_use_t5_mask',
+    'in_chroma_t5_mask_pad': 'def_chroma_t5_mask_pad',
+    'in_qwen_image_zero_cond_t': 'def_qwen_image_zero_cond_t',
+    'in_qwen_image_2_1_prefix_cache': 'def_qwen_image_2_1_prefix_cache',
+    'in_qwen_image_2_1_prefix_cache_type': 'def_qwen_image_2_1_prefix_cache_type',
+    'in_pixart_pos_embed_base_size': 'def_pixart_pos_embed_base_size',
+    'in_pixart_interpolation_scale': 'def_pixart_interpolation_scale',
+    'in_pixart_vae_scale_factor': 'def_pixart_vae_scale_factor',
+
+    # Image preprocessing
+    'in_img_preprocess': 'def_img_preprocess',
 
     # Environment
     'env_vk_visible_override': 'def_env_vk_visible_override',
@@ -111,9 +153,16 @@ class SettingsRegistry:
         self.config.update_settings(params)
         return "✅ Settings saved successfully."
 
-    def reset(self) -> str:
+    def reset(self) -> tuple:
         self.config.reset_defaults()
-        return "🔄 Defaults restored."
+        status = "🔄 Defaults restored."
+        # Refresh every registered widget with the restored defaults,
+        # otherwise stale values are re-saved on the next "Set new options".
+        updates = [
+            gr.update(value=self.config.get(key))
+            for key in self.ordered_keys
+        ]
+        return (status, *updates)
 
 
 # Initialize registry
@@ -197,6 +246,19 @@ with gr.Blocks() as options_block:
                     dir_key='txt_enc_dir',
                     option_key='def_llm')
                 )
+            registry.register(
+                'def_llm_vision', create_model_widget(
+                    label="llm_vision",
+                    dir_key='txt_enc_dir',
+                    option_key='def_llm_vision')
+                )
+        with gr.Row():
+            registry.register(
+                'def_tokenizer', create_model_widget(
+                    label="tokenizer",
+                    dir_key='tokenizer_dir',
+                    option_key='def_tokenizer')
+                )
 
         quant_ui = create_quant_ui()
         for k, v in quant_ui.items():
@@ -256,7 +318,8 @@ with gr.Blocks() as options_block:
             ('extras', create_extras_ui()),
             ('preview', create_preview_ui()),
             ('performance', create_performance_ui()),
-            ('env', create_env_ui())
+            ('env', create_env_ui()),
+            ('deprecated', create_deprecated_ui())
         ]:
             for k, v in ui_dict.items():
                 registry.register(resolve_option_key(k), v)
@@ -331,9 +394,17 @@ with gr.Blocks() as options_block:
             # Theme options
             registry.register(
                 'def_theme', gr.Dropdown(
-                    label="Theme:",
+                    label="Theme",
                     choices=THEMES,
                     value=config.get('def_theme'),
+                    interactive=True
+                )
+            )
+            registry.register(
+                'def_color_scheme', gr.Dropdown(
+                    label="Color scheme",
+                    choices=["System", "Light", "Dark"],
+                    value=(config.get('def_color_scheme') or 'System').title(),
                     interactive=True
                 )
             )
@@ -375,7 +446,7 @@ with gr.Blocks() as options_block:
     restore_btn.click(
         registry.reset,
         inputs=[],
-        outputs=[status_textbox]
+        outputs=[status_textbox] + ordered_components
     )
 
     # Safely collect refresh targets
@@ -389,7 +460,7 @@ with gr.Blocks() as options_block:
     # Remove any missing components to prevent Gradio initialization crash
     missing_refresh_outputs = [
         name for name, component in zip(
-            ['def_sampling', 'def_scheduler', 'def_preview_mode', 'predict'],
+            ['def_sampling', 'def_scheduler', 'def_preview_mode', 'def_predict'],
             refresh_outputs
         )
         if component is None

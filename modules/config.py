@@ -2,6 +2,7 @@
 
 import os
 import json
+from copy import deepcopy
 from typing import Any, Dict
 
 
@@ -9,10 +10,12 @@ CURRENT_DIR = os.getcwd()
 DEFAULT_CONFIG_PATH = os.path.join('user_data', 'config.json')
 DEFAULT_SETTINGS = {
     'def_theme': "default",
+    'def_color_scheme': "System",
     'ckpt_dir': os.path.join(CURRENT_DIR, "models/checkpoints/"),
     'unet_dir': os.path.join(CURRENT_DIR, "models/unet/"),
     'vae_dir': os.path.join(CURRENT_DIR, "models/vae/"),
     'txt_enc_dir': os.path.join(CURRENT_DIR, "models/text_encoders/"),
+    'tokenizer_dir': os.path.join(CURRENT_DIR, "models/tokenizers/"),
     'emb_dir': os.path.join(CURRENT_DIR, "models/embeddings/"),
     'lora_dir': os.path.join(CURRENT_DIR, "models/loras/"),
     'taesd_dir': os.path.join(CURRENT_DIR, "models/taesd/"),
@@ -26,7 +29,8 @@ DEFAULT_SETTINGS = {
     'upscale_dir': os.path.join(CURRENT_DIR, "outputs/upscale/"),
     'enable_encryption': True,
     'encryption_password': '123',
-    'def_type': "Default",
+    'def_model_type': "Default",
+    'def_tensor_type_rules': "",
     'def_model_tab': "checkpoint",
     'def_lora_strength': 1.0,
     'def_sampling': "euler_a",
@@ -42,14 +46,30 @@ DEFAULT_SETTINGS = {
     'def_seed': -1,
     'def_clip_skip': -1,
     'def_batch_count': 1,
+    'def_img_cfg': 7.0,
+    'def_strength': 0.75,
+    'def_sigmas': "",
     'def_rng': "Default",
     'def_sampler_rng': "Default",
     'def_predict': "Default",
     'def_lora_apply': "auto",
+    'def_chroma_use_dit_mask': True,
+    'def_chroma_use_t5_mask': False,
+    'def_chroma_t5_mask_pad': 0,
+    'def_qwen_image_zero_cond_t': False,
+    'def_qwen_image_2_1_prefix_cache': False,
+    'def_qwen_image_2_1_prefix_cache_type': "auto",
+    'def_pixart_pos_embed_base_size': 0,
+    'def_pixart_interpolation_scale': 0,
+    'def_pixart_vae_scale_factor': 0,
     'def_output': "",
+    'def_output_begin_idx': 0,
+    'def_disable_img_metadata': False,
+    'def_compression_quality': 90,
+    'def_img_preprocess': "",
     'def_mmap': True,
     'def_color': True,
-    'def_verbose': False,
+    'def_log_level': "info",
     'def_preview_bool': False,
     'def_preview_mode': "none",
     'def_preview_interval': 1,
@@ -63,28 +83,62 @@ DEFAULT_SETTINGS = {
     'def_temporal_tiling': False,
     'def_cache_bool': False,
     'def_cache_mode': "easycache",
+    'def_cache_option': "",
+    'def_scm_mask': "",
     'def_scm_policy': "none",
     'def_threads': 0,
-    'def_max_vram': 0,
+    'def_max_vram_table': [],
     'def_backend_table': [
-        ["primary", "default"],
+        ["*", "default"],
         ["diffusion", "default"],
         ["te", "default"],
+        ["clip_vision", "default"],
         ["vae", "default"],
-        ["controlnet", "default"]
+        ["controlnet", "default"],
+        ["photomaker", "default"],
+        ["upscaler", "default"],
+        ["detector", "default"],
+        ["audio_encoder", "default"]
     ],
     'def_params_backend_table': [
-        ["primary", "default"],
+        ["*", "default"],
         ["diffusion", "default"],
         ["te", "default"],
+        ["clip_vision", "default"],
         ["vae", "default"],
-        ["controlnet", "default"]
+        ["controlnet", "default"],
+        ["photomaker", "default"],
+        ["upscaler", "default"],
+        ["detector", "default"],
+        ["audio_encoder", "default"]
     ],
+    'def_split_modes': [],
+    'def_eager_load': False,
     'def_flash_attn': False,
     'def_diffusion_fa': False,
     'def_diffusion_conv_direct': False,
     'def_vae_conv_direct': False,
     'def_force_sdxl_vae_conv_scale': False,
+    'def_auto_fit': "on",
+    'def_sage_attn': False,
+    'def_rpc_servers': "",
+    'def_conditioning_cache_size': 0,
+    'def_disable_prefetch': False,
+    'def_disable_segmented_compute': False,
+    'def_offload_to_cpu': False,
+    'def_clip_on_cpu': False,
+    'def_vae_on_cpu': False,
+    'def_control_net_cpu': False,
+    'def_linear_scale': 0,
+    'def_attn_scale': 0,
+    'def_hires_upscaler': "Latent",
+    'def_hires_scale': 2.0,
+    'def_hires_width': 0,
+    'def_hires_height': 0,
+    'def_hires_steps': 0,
+    'def_hires_denoising_strength': 0.7,
+    'def_hires_sigmas': "",
+    'def_hires_upscale_tile_size': 128,
     'def_env_vk_visible_override': False,
     'def_env_GGML_VK_VISIBLE_DEVICES': 0,
     'def_env_cuda_visible_override': False,
@@ -121,6 +175,8 @@ class ConfigManager:
         'def_umt5_xxl': 'txt_enc_dir',
         'def_emb_connect': 'txt_enc_dir',
         'def_llm': 'txt_enc_dir',
+        'def_llm_vision': 'txt_enc_dir',
+        'def_tokenizer': 'tokenizer_dir',
     }
 
     def __init__(self, config_path: str = None, prompts_path: str = None):
@@ -197,6 +253,23 @@ class ConfigManager:
 
         return value
 
+    def get_or_create_dir(self, key: str) -> str:
+        """Get an output directory setting, creating it if missing.
+
+        Unlike :meth:`get` this never returns ``None`` for a valid
+        directory key: a stale/invalid value falls back to
+        ``DEFAULT_SETTINGS`` and the directory is created on demand.
+        Use this for paths that get files written into, so a corrupt
+        config cannot break generation.
+        """
+        value = self.data.get(key)
+        if not isinstance(value, str) or not value:
+            value = DEFAULT_SETTINGS.get(key)
+        if not isinstance(value, str) or not value:
+            raise ValueError(f"No configured or default value for directory key '{key}'")
+        os.makedirs(value, exist_ok=True)
+        return value
+
     def save_config(self):
         """Saves the current configuration."""
         self._save_json(self.config_path, self.data)
@@ -209,6 +282,6 @@ class ConfigManager:
 
     def reset_defaults(self):
         """Resets the configuration to factory defaults."""
-        self.data = DEFAULT_SETTINGS.copy()
+        self.data = deepcopy(DEFAULT_SETTINGS)
         self.save_config()
         print("Reset defaults completed.")

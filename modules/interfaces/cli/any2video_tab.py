@@ -17,8 +17,8 @@ from modules.ui.loras import (
     create_lora_sel_ui, bind_lora_events
 )
 from modules.ui.prompts import create_prompts_ui
-from modules.ui.presets import (
-    create_presets_ui, bind_presets_events
+from modules.ui.model_presets import (
+    create_model_presets_ui, bind_model_presets_events
 )
 from modules.ui.generation_settings import (
     create_quant_ui, create_generation_settings_ui,
@@ -29,14 +29,18 @@ from modules.ui.high_noise_generation_settings import (
 )
 from modules.ui.upscale import create_upscl_ui
 from modules.ui.controlnet import create_cnnet_ui
+from modules.ui.img_preprocess import create_img_preprocess_ui
 from modules.ui.slg import create_slg_ui
+from modules.ui.model_args import create_model_args_ui
 from modules.ui.eta import create_eta_ui
 from modules.ui.taesd import create_taesd_ui
 from modules.ui.vae_tiling import create_vae_tiling_ui
 from modules.ui.cache import create_cache_ui
 from modules.ui.extra import create_extras_ui
+from modules.ui.output import create_output_ui
 from modules.ui.preview import create_preview_ui
 from modules.ui.performance import create_performance_ui
+from modules.ui.deprecated import create_deprecated_ui
 from modules.ui.environment import create_env_ui
 # from modules.ui.experimental import create_experimental_ui
 
@@ -67,6 +71,9 @@ with gr.Blocks() as any2video_block:
         quant_ui = create_quant_ui()
         inputs_map.update(quant_ui)
 
+        # Model Presets
+        model_presets_ui = create_model_presets_ui()
+
     # Loras
     lora_ui = create_lora_sel_ui()
     inputs_map.update(lora_ui)
@@ -78,8 +85,6 @@ with gr.Blocks() as any2video_block:
     # Settings
     with gr.Row():
         with gr.Column(scale=1):
-
-            presets_ui = create_presets_ui()
 
             with gr.Tab("Generation Settings"):
 
@@ -172,6 +177,10 @@ with gr.Blocks() as any2video_block:
                 cnnet_ui = create_cnnet_ui()
                 inputs_map.update(cnnet_ui)
 
+                # Image Preprocessing
+                img_preprocess_ui = create_img_preprocess_ui()
+                inputs_map.update(img_preprocess_ui)
+
                 # Skip Layer Guidance
                 slg_ui = create_slg_ui()
                 inputs_map.update(slg_ui)
@@ -179,6 +188,10 @@ with gr.Blocks() as any2video_block:
                 # ETA
                 eta_ui = create_eta_ui()
                 inputs_map.update(eta_ui)
+
+            with gr.Tab("Model Arguments"):
+                model_args_ui = create_model_args_ui()
+                inputs_map.update(model_args_ui)
 
             with gr.Tab("Advanced Settings"):
 
@@ -193,6 +206,10 @@ with gr.Blocks() as any2video_block:
                 # Cache
                 cache_ui = create_cache_ui()
                 inputs_map.update(cache_ui)
+
+                # Output
+                output_ui = create_output_ui()
+                inputs_map.update(output_ui)
 
                 # Extra Settings
                 extras_ui = create_extras_ui()
@@ -209,6 +226,10 @@ with gr.Blocks() as any2video_block:
                 # Environment Variables
                 env_ui = create_env_ui()
                 inputs_map.update(env_ui)
+
+                # Deprecated placement flags
+                deprecated_ui = create_deprecated_ui()
+                inputs_map.update(deprecated_ui)
 
             # Experimental
             # experimental_ui = create_experimental_ui()
@@ -313,8 +334,8 @@ with gr.Blocks() as any2video_block:
 
     is_loading_preset = gr.State(value=False)
 
-    bind_presets_events(
-        presets_ui, generation_settings_ui, model_ui,
+    bind_model_presets_events(
+        model_presets_ui, model_ui, generation_settings_ui,
         preset_flag=is_loading_preset
     )
 
@@ -359,13 +380,13 @@ with gr.Blocks() as any2video_block:
     )
 
     moe_boundary_bool.change(
-        partial(update_interactivity, moe_boundary),
+        partial(update_interactivity, 1),
         inputs=moe_boundary_bool,
         outputs=moe_boundary
     )
 
     vace_strength_bool.change(
-        partial(update_interactivity, vace_strength),
+        partial(update_interactivity, 1),
         inputs=vace_strength_bool,
         outputs=vace_strength
     )

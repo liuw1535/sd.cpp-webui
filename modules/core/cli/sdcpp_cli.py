@@ -10,9 +10,9 @@ from typing import Dict, Any, Generator
 import gradio as gr
 
 from modules.core.common.sd_common import (
-    DiffusionMode, CommonRunner, process_editor_mask
+    CommonRunner, LORA_TAG_PATTERN, process_editor_mask,
+    has_output_index_spec, expand_output_index
 )
-from modules.utils.sdcpp_utils import generate_output_filename
 from modules.shared_instance import (
     config, subprocess_manager, SD_CLI
 )
@@ -31,17 +31,6 @@ class CommandRunner(CommonRunner):
         self.enable_encryption = config.get('enable_encryption', False)
         self.encryption_password = config.get('encryption_password', '123')
         self.run_idx = self._get_next_synced_index()
-
-    def _make_relative(self, path):
-        """Converts absolute paths to be relative to the executable directory."""
-        if not path or not os.path.isabs(str(path)):
-            return path
-        try:
-            exe_dir = os.path.dirname(os.path.abspath(SD_CLI))
-            return os.path.relpath(str(path), start=exe_dir)
-        except ValueError:
-            # Fallback for cross-drive paths on Windows
-            return path
 
     def _get_next_synced_index(self) -> int:
         """Finds the next available sequential index by scanning prompt and command folders."""
@@ -96,116 +85,91 @@ class CommandRunner(CommonRunner):
         with open(cmd_path, 'w', encoding='utf-8') as f:
             f.write(self.fcommand)
 
-    def _parse_backend_table(self, param_key: str = 'in_backend_table') -> str | None:
+    def _build_model_args(self) -> str:
         """
-        Parses the 2D list from Gradio into a valid sd.cpp backend string.
-        Example output: "cuda0,te=cpu,vae=vulkan0"
+        Assembles the --model-args key=value string from
+        the Model Arguments tab values.
         """
-        backend_table = self._get_param(param_key)
-
-        # If UI didn't pass it or it's empty, return None
-        if not backend_table or not isinstance(backend_table, list):
-            return None
-
-        parts = []
-
-        # 1. Find and append the primary backend first
-        for row in backend_table:
-            if len(row) < 2:
-                continue
-            component = str(row[0]).strip().lower()
-            device = str(row[1]).strip().lower()
-
-            if component == "primary":
-                if device and device != "default":
-                    parts.append(device)
-                break
-
-        # 2. Process component overrides
-        for row in backend_table:
-            if len(row) < 2:
-                continue
-            component = str(row[0]).strip().lower()
-            device = str(row[1]).strip().lower()
-
-            # Skip invalid/default rows and the primary row we already handled
-            if not component or component == "primary" or not device or device == "default":
-                continue
-
-            # Map Gradio friendly names to CLI args
-            if component == "clip":
-                component = "te"
-
-            parts.append(f"{component}={device}")
-
-        return ",".join(parts) if parts else None
-
-    def _set_output_path(self, dir_key: str, subctrl_id: int, extension: str):
-        """Determines and sets the output path for the command."""
-        output_dir = config.get(dir_key)
-        filename_override = self._get_param('in_output')
-        output_scheme = config.get('def_output_scheme')
-
-        if filename_override and str(filename_override).strip():
-            base_name = str(filename_override).strip()
-            filename = f"{base_name}.{extension}"
-            test_path = os.path.join(output_dir, filename)
-
-            counter = 1
-            while os.path.exists(test_path):
-                filename = f"{base_name}_{counter}.{extension}"
-                test_path = os.path.join(output_dir, filename)
-                counter += 1
-
-            self.output_path = self._make_relative(test_path)
-            return
-
-        name_parts = []
-
-        if config.get('def_output_steps'):
-            steps_val = self._get_param('in_steps')
-            if steps_val:
-                name_parts.append(f"{steps_val}_steps")
-
-        if config.get('def_output_quant'):
-            quant_val = self._get_param('in_model_type')
-            if quant_val and quant_val != "Default":
-                name_parts.append(str(quant_val))
-
-        self.output_path = self._make_relative(generate_output_filename(
-            output_dir, output_scheme, extension,
-            name_parts, subctrl_id
-        ))
+        args = []
+        if not self._get_param('in_chroma_use_dit_mask', True):
+            args.append('chroma_use_dit_mask=false')
+        if self._get_param('in_chroma_use_t5_mask'):
+            args.append('chroma_use_t5_mask=true')
+        t5_mask_pad = self._get_param('in_chroma_t5_mask_pad')
+        if t5_mask_pad and float(t5_mask_pad) != 0:
+            args.append(f'chroma_t5_mask_pad={int(t5_mask_pad)}')
+        if self._get_param('in_qwen_image_zero_cond_t'):
+            args.append('qwen_image_zero_cond_t=true')
+        if self._get_param('in_qwen_image_2_1_prefix_cache'):
+            args.append('qwen_image_2_1_prefix_cache=true')
+        prefix_cache_type = self._get_param(
+            'in_qwen_image_2_1_prefix_cache_type'
+        )
+        if prefix_cache_type and prefix_cache_type != "auto":
+            args.append(
+                f'qwen_image_2_1_prefix_cache_type={prefix_cache_type}'
+            )
+        pixart_pos_embed_base_size = self._get_param(
+            'in_pixart_pos_embed_base_size'
+        )
+        if (pixart_pos_embed_base_size
+                and float(pixart_pos_embed_base_size) != 0):
+            args.append(
+                f'pixart_pos_embed_base_size={int(pixart_pos_embed_base_size)}'
+            )
+        pixart_interpolation_scale = self._get_param(
+            'in_pixart_interpolation_scale'
+        )
+        if (pixart_interpolation_scale
+                and float(pixart_interpolation_scale) != 0):
+            args.append(
+                f'pixart_interpolation_scale={pixart_interpolation_scale}'
+            )
+        pixart_vae_scale_factor = self._get_param('in_pixart_vae_scale_factor')
+        if pixart_vae_scale_factor and float(pixart_vae_scale_factor) != 0:
+            args.append(f'pixart_vae_scale_factor={pixart_vae_scale_factor}')
+        return ",".join(args)
 
     def _add_base_args(self):
         """Adds arguments common to all modes."""
         self.command.extend([
             '--sampling-method', str(self._get_param('in_sampling')),
-            '--steps', str(self._get_param('in_steps')),
-            '-W', str(self._get_param('in_width')),
-            '-H', str(self._get_param('in_height')),
+            '--steps', str(self._int_param('in_steps')),
+            '-W', str(self._int_param('in_width')),
+            '-H', str(self._int_param('in_height')),
             '--cfg-scale', str(self._get_param('in_cfg')),
-            '-s', str(self._get_param('in_seed')),
+            '-s', str(self._int_param('in_seed')),
             '-o', self.output_path
-            # --output-begin-idx - to implement
         ])
         
         if self.enable_encryption:
             self.command.extend(['--encrypt', self.encryption_password])
 
-        # Only add -b if batch count differs from default (1)
         batch_count = self._get_param('in_batch_count')
+        if batch_count is not None:
+            batch_count = int(float(batch_count))
+        multi_output = batch_count is not None and batch_count > 1
+        has_index_spec = has_output_index_spec(self.output_path)
+
+        # Only add --output-begin-idx when generating sequenced outputs
+        output_begin_idx = self._int_param('in_output_begin_idx')
+        if (output_begin_idx and output_begin_idx != 0
+                and (multi_output or has_index_spec)):
+            self.command.extend(['--output-begin-idx', str(output_begin_idx)])
+
+        # Only add --model-args when there are non-default model args
+        model_args = self._build_model_args()
+        if model_args:
+            self.command.extend(['--model-args', model_args])
+
+        # Only add -b if batch count differs from default (1)
         if batch_count and str(batch_count) != "1":
             self.command.extend(['-b', str(batch_count)])
 
         # Only add --clip-skip if it differs from default (-1)
-        clip_skip = self._get_param('in_clip_skip')
-        if clip_skip and str(clip_skip) != "-1":
+        clip_skip = self._int_param('in_clip_skip')
+        if clip_skip is not None and clip_skip != -1:
             self.command.extend(['--clip-skip', str(clip_skip)])
-
-        self.command.extend([
-            '--embd-dir', self._make_relative(config.get('emb_dir')),
-        ])
 
         rng = str(self._get_param('in_rng'))
         if rng and str(rng) != "Default":
@@ -219,15 +183,10 @@ class CommandRunner(CommonRunner):
                 '--sampler-rng', str(self._get_param('in_sampler_rng')),
             ])
 
-        # Only add -t if it differs from default (0)
-        threads = self._get_param('in_threads')
-        if threads and str(threads) != "0":
-            self.command.extend(['-t', str(self._get_param('in_threads'))])
-
         # Only add LoRA arguments if prompts contain <lora:name:strength> tags
         pp_text = str(self._get_param('in_pprompt', "")).strip()
         np_text = str(self._get_param('in_nprompt', "")).strip()
-        if re.search(r'<lora:[^:]+:[^>]+>', f"{pp_text} {np_text}"):
+        if LORA_TAG_PATTERN.search(f"{pp_text} {np_text}"):
             self.command.extend([
                 '--lora-model-dir', self._make_relative(config.get('lora_dir')),
                 '--lora-apply-mode', str(self._get_param('in_lora_apply'))
@@ -241,14 +200,26 @@ class CommandRunner(CommonRunner):
         cmd_print = self.command.copy()
         self.fcommand = shlex.join(cmd_print)
 
-        # Compute all output filenames
-        batch_count = self._get_param('in_batch_count', 1)
-        if batch_count == 1:
+        # Compute all output filenames. The Gradio slider yields floats, so
+        # normalize to int. Mirrors sd-cli (stable-diffusion.cpp
+        # examples/cli/main.cpp): with a %d/%Nd specifier in the path, each
+        # output is the path expanded with the batch index (offset by the
+        # output begin index). Without one, batch > 1 writes suffixed files
+        # (<base>_<begin+i>.png, 0-based) — no unsuffixed file.
+        batch_count = int(float(self._get_param('in_batch_count', 1) or 1))
+        # sd-cli clamps negative begin indices to 0 (main.cpp:482)
+        begin_idx = max(0, self._int_param('in_output_begin_idx') or 0)
+        if has_output_index_spec(self.output_path):
+            self.outputs = [
+                expand_output_index(self.output_path, begin_idx + i)
+                for i in range(batch_count)
+            ]
+        elif batch_count <= 1:
             self.outputs = [self.output_path]
         else:
             base, ext = os.path.splitext(self.output_path)
             self.outputs = [
-                f"{base}_{i}{ext}" for i in range(batch_count)
+                f"{base}_{begin_idx + i}{ext}" for i in range(batch_count)
             ]
 
     def _prepare_gallery_update(self, paths, skip_on_failure=False):
@@ -351,27 +322,6 @@ class CommandRunner(CommonRunner):
 class ImageGenerationRunner(CommandRunner):
     """A common base for txt2img, img2img, and imgedit runners."""
 
-    def _get_model_options(self) -> Dict[str, Any]:
-        """Builds and returns a dictionary of model and VAE options."""
-        options = {}
-        diffusion_mode = self._get_param('in_diffusion_mode')
-
-        if diffusion_mode == DiffusionMode.CHECKPOINT:
-            options['--model'] = self._make_relative(self._get_param('f_ckpt_model'))
-            options['--vae'] = self._make_relative(self._get_param('f_ckpt_vae'))
-        elif diffusion_mode == DiffusionMode.UNET:
-            options['--diffusion-model'] = self._make_relative(self._get_param('f_unet_model'))
-            options['--vae'] = self._make_relative(self._get_param('f_unet_vae'))
-            options['--uncond-diffusion-model'] = self._make_relative(self._get_param('f_uncond_unet_model'))
-            options['--clip_g'] = self._make_relative(self._get_param('f_clip_g'))
-            options['--clip_l'] = self._make_relative(self._get_param('f_clip_l'))
-            options['--t5xxl'] = self._make_relative(self._get_param('f_t5xxl'))
-            options['--llm'] = self._make_relative(self._get_param('f_llm'))
-            options['--llm_vision'] = self._make_relative(self._get_param('f_llm_vision'))
-
-        # Filter out any keys that have a None value before returning
-        return {k: v for k, v in options.items() if v is not None}
-
     def build_command(self, output_dir_key: str, subctrl_id: int):
         """Builds the common command for image generation."""
         self._resolve_paths()
@@ -392,16 +342,10 @@ class ImageGenerationRunner(CommandRunner):
 
         options = {
             # Models
-            **self._get_model_options(),
-            # Weight type
-            '--type': (self._get_param('in_model_type')
-                       if self._get_param('in_model_type') != "Default"
-                       else None),
-            '--tensor-type-rules': (
-                self._get_param('in_tensor_type_rules')
-                if self._get_param('in_tensor_type_rules') != ""
-                else None
-            ),
+            **self._get_common_model_options(),
+            # Quantization & components shared with the server runner
+            **self._get_quant_options(),
+            **self._get_component_options(),
             # Scheduler
             '--scheduler': (self._get_param('in_scheduler')
                             if not self._get_param('in_sigmas')
@@ -409,14 +353,9 @@ class ImageGenerationRunner(CommandRunner):
             '--sigmas': (self._get_param('in_sigmas')
                          if self._get_param('in_sigmas') != ""
                          else None),
-            # TAESD
-            '--taesd': self._make_relative(self._get_param('f_taesd')),
             # PhotoMaker
             **({
-                '--photo-maker': self._make_relative(self._get_param('f_phtmkr')),
-                '--pm-id-images-dir': self._make_relative(self._get_param('in_phtmkr_id')),
-                '--pm-id-embed-path': self._make_relative(self._get_param('in_phtmkr_emb')),
-                '--pm-style-strength': self._get_param('in_phtmkr_strength')
+                '--pm-style-strength': self._int_param('in_phtmkr_strength')
             } if self._get_param('in_phtmkr_bool') else {}),
             # Guidance
             '--guidance': (self._get_param('in_guidance')
@@ -436,21 +375,41 @@ class ImageGenerationRunner(CommandRunner):
                       else None),
             # Upscale
             **({
-                '--upscale-model': self._make_relative(self._get_param('f_upscl')),
-                '--upscale-repeats': self._get_param('in_upscl_rep'),
-                '--upscale-tile-size': self._get_param('in_upscl_tile_size'),
+                '--upscale-repeats': self._int_param('in_upscl_rep'),
+                '--upscale-tile-size': self._int_param('in_upscl_tile_size'),
 
             } if self._get_param('in_upscl_bool') else {}),
+            # HiRes Fix
+            **({
+                '--hires-upscaler': os.path.splitext(
+                    self._get_param('in_hires_upscaler') or 'Latent'
+                )[0],
+                '--hires-upscalers-dir': self._make_relative(
+                    config.get('upscl_dir')
+                ),
+                '--hires-scale': self._get_param('in_hires_scale'),
+                '--hires-width': self._int_param('in_hires_width'),
+                '--hires-height': self._int_param('in_hires_height'),
+                '--hires-steps': self._int_param('in_hires_steps'),
+                '--hires-denoising-strength': self._get_param(
+                    'in_hires_denoising_strength'
+                ),
+                '--hires-upscale-tile-size': self._int_param(
+                    'in_hires_upscale_tile_size'
+                ),
+                '--hires-sigmas': (self._get_param('in_hires_sigmas')
+                                   if self._get_param('in_hires_sigmas') != ""
+                                   else None),
+            } if self._get_param('in_hires_bool') else {}),
             # ControlNet
             **({
-                '--control-net': self._make_relative(self._get_param('f_cnnet')),
                 '--control-image': self._make_relative(self._get_param('in_control_img')),
                 '--control-strength': self._get_param('in_control_strength')
             } if self._get_param('in_cnnet_bool') else {}),
-            # Chroma
-            '--chroma-t5-mask-pad': (self._get_param('in_t5_mask_pad')
-                                     if self._get_param('in_enable_t5_mask')
-                                     else None),
+            # Image Preprocessing
+            '--image-preprocess': (self._get_param('in_img_preprocess')
+                                   if self._get_param('in_img_preprocess')
+                                   else None),
             # Skip Layer Guidance (SLG)
             **({
                 '--slg-scale': self._get_param('in_slg_scale'),
@@ -461,24 +420,20 @@ class ImageGenerationRunner(CommandRunner):
                                   else None),
             } if self._get_param('in_slg_bool') else {}),
             # Performance
-            '--max-vram': (self._get_param('in_max_vram')
-                           if self._get_param('in_max_vram') != 0
-                           else None),
-            '--backend': self._parse_backend_table('in_backend_table'),
-            '--params-backend': self._parse_backend_table('in_params_backend_table'),
+            **self._get_performance_options(),
             # VAE Tiling
             **({
                 '--vae-tile-overlap': self._get_param('in_vae_tile_overlap'),
                 '--vae-tile-size': (
                     f"{size}x{size}"
-                    if (size := self._get_param('in_vae_tile_size'))
+                    if (size := self._int_param('in_vae_tile_size'))
                     else None
                 ),
                 '--vae-relative-tile-size': (
                     f"{size}x{size}"
                     if (
                         self._get_param('in_vae_relative_bool') and
-                        (size := self._get_param('in_vae_relative_tile_size'))
+                        (size := self._int_param('in_vae_relative_tile_size'))
                     )
                     else None
                 ),
@@ -498,16 +453,14 @@ class ImageGenerationRunner(CommandRunner):
                                  if self._get_param('in_scm_policy') != "none"
                                  else None)
             } if self._get_param('in_cache_bool') else {}),
-            # Prediction type override
-            '--prediction': (self._get_param('in_predict')
-                             if self._get_param('in_predict') != "Default"
-                             else None),
             # Preview
             **({
                 '--preview': self._get_param('in_preview_mode'),
                 '--preview-path': self._make_relative(self.preview_path),
-                '--preview-interval': self._get_param('in_preview_interval'),
-            } if self._get_param('in_preview_bool') else {})
+                '--preview-interval': self._int_param('in_preview_interval'),
+            } if self._get_param('in_preview_bool') else {}),
+            # Common runtime options (auto-fit, split-mode, rpc, scales, ...)
+            **self._get_common_options()
         }
         self._add_options(options)
 
@@ -523,6 +476,7 @@ class ImageGenerationRunner(CommandRunner):
             '--disable-auto-resize-ref-image': self._get_param(
                 'in_disable_auto_resize_ref_image'
             ),
+            '--hires': self._get_param('in_hires_bool'),
         })
         self._add_flags(flags)
 
@@ -557,7 +511,7 @@ class Img2ImgRunner(ImageGenerationRunner):
 
         if mask_img is not None:
             # The CLI requires a file path, so we save the PIL Image to disk
-            output_dir = config.get('img2img_dir')
+            output_dir = config.get_or_create_dir('img2img_dir')
             final_mask_path = os.path.join(output_dir, "sdcpp_temp_mask.png")
 
             try:
@@ -611,7 +565,7 @@ class Any2VideoRunner(CommandRunner):
         super()._add_base_args()
 
         self.command.extend([
-            '--video-frames', str(self._get_param('in_frames')),
+            '--video-frames', str(self._int_param('in_frames')),
             '--fps', str(self._get_param('in_fps')),
         ])
 
@@ -621,8 +575,9 @@ class Any2VideoRunner(CommandRunner):
 
         # Save prompts to synced sequential files
         pp_path, np_path = self._save_prompts()
-        self.command.extend(['--prompt-file', pp_path])
-        if self._get_param('in_nprompt', "").strip():
+        if pp_path:
+            self.command.extend(['--prompt-file', pp_path])
+        if np_path:
             self.command.extend(['--negative-prompt-file', np_path])
 
         self._add_base_args()
@@ -709,12 +664,10 @@ class Any2VideoRunner(CommandRunner):
             '--init-img': self._make_relative(init_img),
             '--end-img': self._make_relative(self._get_param('in_last_frame_inp')),
             '--control-video': self._make_relative(self._get_param('in_control_video_dir')),
-            # TAESD
-            '--taesd': self._get_param('f_taesd'),
+            # Quantization & components shared with the server runner
+            **self._get_quant_options(),
+            **self._get_component_options(),
             # Upscaling
-            '--upscale-model': (self._get_param('f_upscl')
-                                if self._get_param('in_upscl_bool')
-                                else None),
             '--upscale-repeats': (self._get_param('in_upscl_rep')
                                   if self._get_param('in_upscl_bool')
                                   else None),
@@ -722,31 +675,24 @@ class Any2VideoRunner(CommandRunner):
                                     if self._get_param('in_upscl_bool')
                                     else None),
             # Additional Params
-            '--type': (self._get_param('in_model_type')
-                       if self._get_param('in_model_type') != "Default"
-                       else None),
             '--flow-shift': (self._get_param('in_flow_shift')
                              if self._get_param('in_flow_shift_bool')
                              else None),
             # ControlNet
-            '--control-net': (self._get_param('f_cnnet')
-                              if self._get_param('in_cnnet_bool')
-                              else None),
             '--control-image': (self._make_relative(self._get_param('in_control_img'))
                                 if self._get_param('in_cnnet_bool')
                                 else None),
             '--control-strength': (self._get_param('in_control_strength')
                                    if self._get_param('in_cnnet_bool')
                                    else None),
-            '--prediction': (self._get_param('in_predict')
-                             if self._get_param('in_predict') != "Default"
-                             else None),
+            # Image Preprocessing
+            '--image-preprocess': (self._get_param('in_img_preprocess')
+                                   if self._get_param('in_img_preprocess')
+                                   else None),
             # Performance
-            '--max-vram': (self._get_param('in_max_vram')
-                           if self._get_param('in_max_vram') != 0
-                           else None),
-            '--backend': self._parse_backend_table('in_backend_table'),
-            '--params-backend': self._parse_backend_table('in_params_backend_table'),
+            **self._get_performance_options(),
+            # Common runtime options (auto-fit, rpc, scales, ...)
+            **self._get_common_options()
         }
         self._add_options(options)
 
@@ -776,11 +722,13 @@ class UpscaleRunner(CommandRunner):
         options = {
             '--init-img': self._make_relative(init_img),
             '--upscale-model': self._make_relative(self._get_param('f_upscl')),
-            '-W': self._get_param('in_init_width'),
-            '-H': self._get_param('in_init_height'),
-            '--upscale-repeats': self._get_param('in_upscl_rep'),
-            '--upscale-tile-size': self._get_param('in_upscl_tile_size'),
+            '-W': self._int_param('in_init_width'),
+            '-H': self._int_param('in_init_height'),
+            '--upscale-repeats': self._int_param('in_upscl_rep'),
+            '--upscale-tile-size': self._int_param('in_upscl_tile_size'),
             '-o': self.output_path,
+            # Common runtime options (auto-fit, rpc, scales, ...)
+            **self._get_common_options()
         }
         self._add_options(options)
 
@@ -834,7 +782,24 @@ def convert(params: dict):
     in_convert_name = params.get('in_convert_name', False)
     in_gguf_name = params.get('in_gguf_name')
     in_color = params.get('in_color', True)
-    in_verbose = params.get('in_verbose', False)
+    in_log_level = params.get('in_log_level')
+
+    # Validate required inputs up front: a missing model dir in the
+    # config (ConfigManager returns None) or an empty model selection
+    # would otherwise crash os.path.join, and a missing quant type
+    # would emit `--type None`.
+    if not in_model_dir or not in_orig_model or not in_quant_type:
+        error = ("Conversion failed: model directory, model and "
+                 "quantization type are all required. Make sure the "
+                 "model folder exists in your config and a model is "
+                 "selected.")
+        print(f"\nError: {error}\n")
+        yield (
+            "",
+            gr.Slider(visible=False),
+            gr.Textbox(value=f"Error: {error}"),
+        )
+        return
 
     exe_dir = os.path.dirname(os.path.abspath(SD_CLI))
 
@@ -863,13 +828,16 @@ def convert(params: dict):
         command.append('--convert-name')
     if in_color:
         command.append('--color')
-    if in_verbose:
-        command.append('-v')
+    if in_log_level and in_log_level != "info":
+        command.extend(['--log-level', in_log_level])
 
     fcommand = ' '.join(command)
     print(f"\n\n{fcommand}\n\n")
 
-    progress_regex = re.compile(r'(\d+)/(\d+)')
+    # Only sd.cpp's real convert progress lines look like
+    # `loading 123/456 tensors from ...`; a bare N/M match would
+    # swallow unrelated log lines (resolutions, step counters, ...).
+    progress_regex = re.compile(r'\b(\d+)/(\d+)\s+tensors\b')
 
     yield (
         fcommand,
@@ -897,7 +865,7 @@ def convert(params: dict):
 
                 match = progress_regex.search(output_line)
 
-                if match:
+                if match and int(match.group(1)) <= int(match.group(2)):
                     current, total = map(int, match.groups())
                     percent = (current / total) * 100 if total > 0 else 0
 

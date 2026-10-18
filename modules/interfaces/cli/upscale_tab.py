@@ -18,7 +18,7 @@ from modules.loader import (
     get_models, reload_models
 )
 from modules.ui.environment import create_env_ui
-from modules.ui.constants import RELOAD_SYMBOL, SWITCH_V_SYMBOL
+from modules.ui.constants import RELOAD_SYMBOL, SWITCH_V_SYMBOL, LOG_LEVEL
 
 
 with gr.Blocks() as upscale_block:
@@ -105,6 +105,17 @@ with gr.Blocks() as upscale_block:
                     output = gr.Textbox(
                         label="Output Name (optional)", value=""
                     )
+                    disable_img_metadata = gr.Checkbox(
+                        label="Disable image metadata",
+                        value=config.get('def_disable_img_metadata')
+                    )
+                    compression_quality = gr.Slider(
+                        label="Compression quality",
+                        minimum=1,
+                        maximum=100,
+                        step=1,
+                        value=config.get('def_compression_quality')
+                    )
                     flash_attn = gr.Checkbox(
                         label="Flash Attention", value=config.get('def_flash_attn')
                     )
@@ -113,9 +124,13 @@ with gr.Blocks() as upscale_block:
                         value=config.get('def_diffusion_conv_direct')
                     )
                     color = gr.Checkbox(
-                        label="Color", value=True
+                        label="Color", value=config.get('def_color')
                     )
-                    verbose = gr.Checkbox(label="Verbose")
+                    log_level = gr.Dropdown(
+                        label="Log Level",
+                        choices=LOG_LEVEL,
+                        value=config.get('def_log_level')
+                    )
 
             # Environment Variables
             env_ui = create_env_ui()
@@ -143,7 +158,7 @@ with gr.Blocks() as upscale_block:
                     )
                 with gr.Row():
                     progress_textbox = gr.Textbox(
-                        label="Progress:",
+                        label="Status:",
                         visible=False,
                         interactive=False
                     )
@@ -184,7 +199,9 @@ with gr.Blocks() as upscale_block:
         'in_flash_attn': flash_attn,
         'in_diffusion_conv_direct': diffusion_conv_direct,
         'in_color': color,
-        'in_verbose': verbose,
+        'in_disable_img_metadata': disable_img_metadata,
+        'in_compression_quality': compression_quality,
+        'in_log_level': log_level,
         **env_ui
     }
 

@@ -14,18 +14,21 @@ from modules.ui.loras import (
     create_lora_sel_ui, bind_lora_events
 )
 from modules.ui.prompts import create_prompts_ui
-from modules.ui.presets import (
-    create_presets_ui, bind_presets_events
+from modules.ui.model_presets import (
+    create_model_presets_ui, bind_model_presets_events
 )
 from modules.ui.generation_settings import (
     create_quant_ui, create_generation_settings_ui,
     create_bottom_generation_settings_ui
 )
 from modules.ui.upscale import create_upscl_ui
+from modules.ui.hires import create_hires_ui
 from modules.ui.controlnet import create_cnnet_ui
+from modules.ui.img_preprocess import create_img_preprocess_ui
 from modules.ui.slg import create_slg_ui
-from modules.ui.chroma import create_chroma_ui
-from modules.ui.qwen import create_qwen_ui
+# from modules.ui.chroma import create_chroma_ui
+# from modules.ui.qwen import create_qwen_ui
+from modules.ui.model_args import create_model_args_ui
 from modules.ui.circular import create_circular_ui
 from modules.ui.photomaker import create_photomaker_ui
 from modules.ui.timestep_shift import create_timestep_shift_ui
@@ -34,8 +37,10 @@ from modules.ui.taesd import create_taesd_ui
 from modules.ui.vae_tiling import create_vae_tiling_ui
 from modules.ui.cache import create_cache_ui
 from modules.ui.extra import create_extras_ui
+from modules.ui.output import create_output_ui
 from modules.ui.preview import create_preview_ui
 from modules.ui.performance import create_performance_ui
+from modules.ui.deprecated import create_deprecated_ui
 from modules.ui.environment import create_env_ui
 # from modules.ui.experimental import create_experimental_ui
 
@@ -59,6 +64,9 @@ with gr.Blocks() as txt2img_block:
         quant_ui = create_quant_ui()
         inputs_map.update(quant_ui)
 
+        # Model Presets
+        model_presets_ui = create_model_presets_ui()
+
     # Loras
     lora_ui = create_lora_sel_ui()
     inputs_map.update(lora_ui)
@@ -70,8 +78,6 @@ with gr.Blocks() as txt2img_block:
     # Settings
     with gr.Row():
         with gr.Column(scale=1):
-
-            presets_ui = create_presets_ui()
 
             with gr.Tab("Generation Settings"):
 
@@ -87,21 +93,29 @@ with gr.Blocks() as txt2img_block:
                 upscl_ui = create_upscl_ui()
                 inputs_map.update(upscl_ui)
 
+                # HiRes Fix
+                hires_ui = create_hires_ui()
+                inputs_map.update(hires_ui)
+
                 # ControlNet
                 cnnet_ui = create_cnnet_ui()
                 inputs_map.update(cnnet_ui)
+
+                # Image Preprocessing
+                img_preprocess_ui = create_img_preprocess_ui()
+                inputs_map.update(img_preprocess_ui)
 
                 # Skip Layer Guidance
                 slg_ui = create_slg_ui()
                 inputs_map.update(slg_ui)
 
                 # Chroma
-                chroma_ui = create_chroma_ui()
-                inputs_map.update(chroma_ui)
+                # chroma_ui = create_chroma_ui()
+                # inputs_map.update(chroma_ui)
 
                 # Qwen
-                qwen_ui = create_qwen_ui()
-                inputs_map.update(qwen_ui)
+                # qwen_ui = create_qwen_ui()
+                # inputs_map.update(qwen_ui)
 
                 # Circular padding
                 circular_ui = create_circular_ui()
@@ -119,6 +133,10 @@ with gr.Blocks() as txt2img_block:
                 eta_ui = create_eta_ui()
                 inputs_map.update(eta_ui)
 
+            with gr.Tab("Model Arguments"):
+                model_args_ui = create_model_args_ui()
+                inputs_map.update(model_args_ui)
+
             with gr.Tab("Advanced Settings"):
 
                 # TAESD
@@ -132,6 +150,10 @@ with gr.Blocks() as txt2img_block:
                 # Cache
                 cache_ui = create_cache_ui()
                 inputs_map.update(cache_ui)
+
+                # Output
+                output_ui = create_output_ui()
+                inputs_map.update(output_ui)
 
                 # Extra Settings
                 extras_ui = create_extras_ui()
@@ -148,6 +170,10 @@ with gr.Blocks() as txt2img_block:
                 # Environment Variables
                 env_ui = create_env_ui()
                 inputs_map.update(env_ui)
+
+                # Deprecated placement flags
+                deprecated_ui = create_deprecated_ui()
+                inputs_map.update(deprecated_ui)
 
             # Experimental
             # experimental_ui = create_experimental_ui()
@@ -221,8 +247,9 @@ with gr.Blocks() as txt2img_block:
 
     is_loading_preset = gr.State(value=False)
 
-    bind_presets_events(
-        presets_ui, generation_settings_ui, model_ui['inputs'],
+    bind_model_presets_events(
+        model_presets_ui, model_ui['inputs'], generation_settings_ui,
+        model_tabs=model_ui['components']['model_tabs'],
         preset_flag=is_loading_preset
     )
 
@@ -252,12 +279,12 @@ with gr.Blocks() as txt2img_block:
     # Interactive Bindings
     def safe_ckpt_tab_switch(is_loading):
         if is_loading:
-            return [gr.skip()] * 13 + [False]
+            return [gr.skip()] * 15 + [False]
         return list(ckpt_tab_switch()) + [False]
 
     def safe_unet_tab_switch(is_loading):
         if is_loading:
-            return [gr.skip()] * 13 + [False]
+            return [gr.skip()] * 15 + [False]
         return list(unet_tab_switch()) + [False]
 
     model_ui['components']['ckpt_tab'].select(
@@ -273,6 +300,8 @@ with gr.Blocks() as txt2img_block:
             model_ui['inputs']['in_clip_l'],
             model_ui['inputs']['in_t5xxl'],
             model_ui['inputs']['in_llm'],
+            model_ui['inputs']['in_llm_vision'],
+            model_ui['inputs']['in_tokenizer'],
             generation_settings_ui['in_guidance_bool'],
             generation_settings_ui['in_guidance'],
             generation_settings_ui['in_flow_shift_bool'],
@@ -294,6 +323,8 @@ with gr.Blocks() as txt2img_block:
             model_ui['inputs']['in_clip_l'],
             model_ui['inputs']['in_t5xxl'],
             model_ui['inputs']['in_llm'],
+            model_ui['inputs']['in_llm_vision'],
+            model_ui['inputs']['in_tokenizer'],
             generation_settings_ui['in_guidance_bool'],
             generation_settings_ui['in_guidance'],
             generation_settings_ui['in_flow_shift_bool'],

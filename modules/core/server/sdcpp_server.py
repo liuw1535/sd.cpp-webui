@@ -2,26 +2,28 @@
 
 import os
 import io
-import re
 import json
+import time
 import base64
+import re
 import httpx
 from PIL import Image
 from typing import Dict, Any, Generator
 
 import gradio as gr
 
-from modules.core.common.sd_common import process_editor_mask
-from modules.utils.file_utils import get_path
+from modules.core.common.sd_common import (
+    CommonRunner, LORA_TAG_PATTERN, image_to_pil, process_editor_mask,
+    has_output_index_spec, expand_output_index
+)
 from modules.loader import get_loras
-from modules.utils.sdcpp_utils import generate_output_filename
 from modules.utils.metadata_utils import (
     build_a1111_metadata, save_image_with_metadata
 )
 from modules.shared_instance import config, server_state
 
 
-class ApiTaskRunner:
+class ApiTaskRunner(CommonRunner):
     """
     Builds and manages API requests to the sd.cpp server.
     """
@@ -29,73 +31,13 @@ class ApiTaskRunner:
     _lora_lookup_cache = {}
 
     def __init__(self, params: Dict[str, Any]):
-        self.params = params
+        super().__init__(params)
         self.ip = str(self._get_param('in_ip'))
         self.port = str(self._get_param('in_port'))
         self.url = ""
 
         self.output_path = ""
         self.outputs = []
-        self.fcommand = ""
-
-    def _set_output_path(self, dir_key: str, subctrl_id: int, extension: str):
-        """Determines and sets the output path for the command."""
-        output_dir = config.get(dir_key)
-        filename_override = self._get_param('in_output')
-        output_scheme = config.get('def_output_scheme')
-
-        if filename_override and str(filename_override).strip():
-            base_name = str(filename_override).strip()
-            filename = f"{base_name}.{extension}"
-            test_path = os.path.join(output_dir, filename)
-
-            counter = 1
-            while os.path.exists(test_path):
-                filename = f"{base_name}_{counter}.{extension}"
-                test_path = os.path.join(output_dir, filename)
-                counter += 1
-
-            self.output_path = test_path
-            return
-
-        name_parts = []
-        if config.get('def_output_steps'):
-            steps_val = self._get_param('in_steps')
-            if steps_val:
-                name_parts.append(f"{steps_val}_steps")
-
-        if config.get('def_output_quant'):
-            quant_val = self._get_param('in_model_type')
-            if quant_val and quant_val != "Default":
-                name_parts.append(str(quant_val))
-
-        self.output_path = generate_output_filename(
-            output_dir, output_scheme, extension,
-            name_parts, subctrl_id
-        )
-
-    def _resolve_paths(self):
-        """Resolves all model and directory paths from the config."""
-        path_mappings = {
-            'ckpt_dir': ['in_ckpt_model'],
-            'vae_dir': ['in_ckpt_vae', 'in_unet_vae'],
-            'unet_dir': ['in_unet_model', 'in_high_noise_model'],
-            'txt_enc_dir': [
-                'in_clip_g', 'in_clip_l', 'in_t5xxl', 'in_llm',
-                'in_umt5_xxl', 'in_clip_vision_h'
-            ],
-            'taesd_dir': ['in_taesd'],
-            'phtmkr_dir': ['in_phtmkr'],
-            'upscl_dir': ['in_upscl'],
-            'cnnet_dir': ['in_cnnet']
-        }
-        for dir_key, param_keys in path_mappings.items():
-            for param_key in param_keys:
-                if param_key in self.params:
-                    full_path_key = f"f_{param_key.replace('in_', '')}"
-                    self.params[full_path_key] = get_path(
-                        config.get(dir_key), self.params.get(param_key)
-                    )
 
     def _extract_loras(self, text: str) -> tuple:
         """
@@ -108,9 +50,7 @@ class ApiTaskRunner:
 
         extracted_loras = []
         # Regex matches <lora:filename:multiplier>
-        pattern = r'<lora:([^:]+):([^>]+)>'
-
-        matches = re.findall(pattern, text)
+        matches = LORA_TAG_PATTERN.findall(text)
         needs_refresh = False
 
         for name, _ in matches:
@@ -141,7 +81,7 @@ class ApiTaskRunner:
             if parsed_name in ApiTaskRunner._lora_lookup_cache:
                 parsed_name = ApiTaskRunner._lora_lookup_cache[parsed_name]
             else:
-                print(f"Warning: LoRA '{parsed_name} wasn't found.")
+                print(f"Warning: LoRA '{parsed_name}' wasn't found.")
 
             try:
                 multiplier = float(match.group(2).strip())
@@ -155,41 +95,117 @@ class ApiTaskRunner:
             })
             return ""
 
-        cleaned_text = re.sub(pattern, match_handler, text)
+        cleaned_text = LORA_TAG_PATTERN.sub(match_handler, text)
 
         return cleaned_text, extracted_loras
 
-    def _get_param(self, key: str, default: Any = None) -> Any:
-        return self.params.get(key, default)
+    _EXTRA_ARGS_TAG_RE = re.compile(r"<sd_cpp_extra_args>(.*?)</sd_cpp_extra_args>")
+
+    # Legacy SD-API-style sampler names -> raw sd.cpp sample_method names
+    # accepted by SDGenerationParams::from_json_str (tag path has no alias map).
+    # WebUI dropdown values are already raw names (parsed from the server
+    # --help text); these aliases only cover old SD-API-style presets.
+    _SAMPLER_TAG_ALIASES = {
+        'euler a': 'euler_a',
+        'euler': 'euler',
+        'ddim': 'ddim_trailing',
+        'res multistep': 'res_multistep',
+        'res 2s': 'res_2s',
+    }
+
+    @classmethod
+    def _to_tag_sampler(cls, name: str) -> str:
+        n = str(name).strip().lower()
+        if n.startswith('k_'):
+            n = n[2:]
+        return cls._SAMPLER_TAG_ALIASES.get(n, n)
 
     def _get_extra_args_string(self) -> str:
-        """Helper to build the <sd_cpp_extra_args> tag for the prompt."""
-        mapping = {
-            'in_steps': ('steps', int, None),
-            'in_seed': ('seed', int, None),
-            'in_cfg': ('cfg_scale', float, None),
-            'in_strength': ('denoising_strength', float, None),
-            'in_flow_shift': ('flow_shift', float, 'in_flow_shift_bool'),
-            'in_guidance': ('guidance', float, 'in_guidance_bool'),
-            'in_clip_skip': ('clip_skip', int, None),
-            'in_eta': ('eta', float, 'in_eta_bool'),
-            'in_timestep_shift': ('timestep_shift', float, 'in_timestep_shift_bool'),
-            'in_sampling': ('sampler_name', str, None),
-            'in_scheduler': ('scheduler', str, None),
-        }
-
-        extra_args = {}
-        for p_key, (a_key, cast_type, cond_key) in mapping.items():
-            if cond_key and not self._get_param(cond_key, False):
-                continue
+        """Build the <sd_cpp_extra_args> tag using the NESTED sdcpp schema
+        accepted by SDGenerationParams::from_json_str (docs/api.md:540-575).
+        The server silently skips unknown/flat keys, so only nested keys go
+        in here."""
+        def _num(p_key, cast, cond_key=None):
+            if cond_key is not None and not self._get_param(cond_key, False):
+                return None
             val = self._get_param(p_key)
-            if val is not None and str(val).strip() != "":
-                try:
-                    extra_args[a_key] = cast_type(val)
-                except (ValueError, TypeError):
-                    continue
+            if val in (None, ''):
+                return None
+            try:
+                return cast(val)
+            except (ValueError, TypeError):
+                return None
 
-        return f"<sd_cpp_extra_args>{json.dumps(extra_args)}</sd_cpp_extra_args>" if extra_args else ""
+        sample_params = {}
+        guidance = {}
+
+        v = _num('in_steps', int)
+        if v is not None:
+            sample_params['sample_steps'] = v
+        v = _num('in_cfg', float)
+        if v is not None:
+            guidance['txt_cfg'] = v
+        v = _num('in_guidance', float, 'in_guidance_bool')
+        if v is not None:
+            guidance['distilled_guidance'] = v
+        v = _num('in_flow_shift', float, 'in_flow_shift_bool')
+        if v is not None:
+            sample_params['flow_shift'] = v
+        v = _num('in_eta', float, 'in_eta_bool')
+        if v is not None:
+            sample_params['eta'] = v
+        v = _num('in_timestep_shift', int, 'in_timestep_shift_bool')
+        if v is not None:
+            sample_params['shifted_timestep'] = v
+
+        val = self._get_param('in_sampling')
+        if val is not None and str(val).strip() != "":
+            sample_params['sample_method'] = self._to_tag_sampler(val)
+        val = self._get_param('in_scheduler')
+        if val is not None and str(val).strip() != "":
+            s = str(val).strip().lower()
+            sample_params['scheduler'] = 'discrete' if s == 'normal' else s
+
+        if guidance:
+            sample_params['guidance'] = guidance
+        extra_args = {}
+        if sample_params:
+            extra_args['sample_params'] = sample_params
+
+        v = _num('in_seed', int)
+        if v is not None:
+            extra_args['seed'] = v
+        v = _num('in_clip_skip', int)
+        if v is not None:
+            extra_args['clip_skip'] = v
+        v = _num('in_strength', float)
+        if v is not None:
+            extra_args['strength'] = v
+
+        return (f"<sd_cpp_extra_args>{json.dumps(extra_args)}</sd_cpp_extra_args>"
+                if extra_args else "")
+
+    def _merge_extra_args(self, prompt: str, extra: dict) -> str:
+        """Merge `extra` into an existing tag (the server only extracts the
+        FIRST tag per prompt) or append a new one."""
+        m = self._EXTRA_ARGS_TAG_RE.search(prompt or "")
+        if m:
+            try:
+                data = json.loads(m.group(1))
+            except json.JSONDecodeError:
+                data = {}
+            sp = data.setdefault('sample_params', {})
+            for k, val in extra.get('sample_params', {}).items():
+                if k == 'guidance':
+                    sp.setdefault('guidance', {}).update(val)
+                else:
+                    sp[k] = val
+            for k, val in extra.items():
+                if k != 'sample_params':
+                    data[k] = val
+            tag = f"<sd_cpp_extra_args>{json.dumps(data)}</sd_cpp_extra_args>"
+            return prompt[:m.start()] + tag + prompt[m.end():]
+        return (prompt or "") + f" <sd_cpp_extra_args>{json.dumps(extra)}</sd_cpp_extra_args>"
 
     def _build_payload(self) -> dict:
         """Constructs the JSON payload for sdapi endpoints."""
@@ -218,10 +234,20 @@ class ApiTaskRunner:
             unique_loras = {lora['path']: lora for lora in loras}.values()
             payload["lora"] = list(unique_loras)
 
+        tag = self._get_extra_args_string()
+        if tag:
+            payload["prompt"] = payload["prompt"] + f" {tag}"
+
         return payload
 
     def _process_response(self, data: dict):
         base, ext = os.path.splitext(self.output_path)
+        # The Gradio slider yields floats, so normalize to int. Target names
+        # mirror sd-cli: %d/%Nd specifiers are expanded with the image index
+        # (offset by the output begin index); otherwise index 0 uses the
+        # exact path and later images get <base>_<begin+i>.ext (0-based).
+        # sd-cli clamps negative begin indices to 0 (main.cpp:482)
+        begin_idx = max(0, self._int_param('in_output_begin_idx') or 0)
         images_list = data.get("images", []) or [item.get("b64_json") for item in data.get("data", []) if "b64_json" in item]
 
         for i, b64_data in enumerate(images_list):
@@ -232,9 +258,16 @@ class ApiTaskRunner:
 
             image_bytes = base64.b64decode(b64_data)
             image = Image.open(io.BytesIO(image_bytes))
-            target_path = self.output_path if i == 0 else f"{base}_{i + 1}{ext}"
+            if has_output_index_spec(self.output_path):
+                target_path = expand_output_index(self.output_path, begin_idx + i)
+            elif i == 0:
+                target_path = self.output_path
+            else:
+                target_path = f"{base}_{begin_idx + i}{ext}"
             if ext.lower() == '.png':
-                meta_string = build_a1111_metadata(self.params, server_state.seed)
+                meta_string = build_a1111_metadata(
+                    self.params, self._get_param('in_seed', -1)
+                )
                 save_image_with_metadata(image, target_path, meta_string)
             else:
                 image.save(target_path)
@@ -264,6 +297,8 @@ class ApiTaskRunner:
             None
         )
 
+        prev_stats = server_state.last_generation_stats
+
         try:
             if isinstance(payload_or_files, tuple):
                 data, files = payload_or_files
@@ -277,9 +312,19 @@ class ApiTaskRunner:
 
             if response.status_code == 200:
                 self._process_response(response.json())
-                gen_stats = getattr(
-                    server_state, "last_generation_stats", "No stats recorded."
-                )
+                gen_stats = server_state.last_generation_stats
+                if gen_stats == prev_stats and server_state.running:
+                    # Log-parser output can arrive slightly after the
+                    # HTTP response; wait briefly for fresh stats.
+                    deadline = time.time() + 1.5
+                    while (
+                        server_state.last_generation_stats == prev_stats
+                        and time.time() < deadline
+                    ):
+                        time.sleep(0.1)
+                    gen_stats = server_state.last_generation_stats
+                if not gen_stats:
+                    gen_stats = "No stats recorded."
 
                 yield (
                     self.fcommand,
@@ -292,23 +337,25 @@ class ApiTaskRunner:
                 # SAFEGUARD: The API rejected the request (missing lora?).
                 #            Wipe lora cache.
                 ApiTaskRunner._lora_lookup_cache.clear()
-                ApiTaskRunner._lora_cache_timestamp = 0
+                body = (response.text or "").strip()
+                detail = f" {body[:200]}" if body else ""
                 yield (
                     self.fcommand,
                     gr.skip(),
                     gr.skip(),
-                    gr.skip(),
+                    gr.update(
+                        value=f"Error: server returned HTTP {response.status_code}{detail}"
+                    ),
                     None
                 )
-        except Exception:
+        except Exception as exc:
             # SAFEGUARD: Hard crash. Wipe lora cache.
             ApiTaskRunner._lora_lookup_cache.clear()
-            ApiTaskRunner._lora_cache_timestamp = 0
             yield (
                 self.fcommand,
                 gr.skip(),
                 gr.skip(),
-                gr.skip(),
+                gr.update(value=f"Error: {type(exc).__name__}: {exc}"),
                 None
             )
 
@@ -324,19 +371,16 @@ class Txt2ImgApiRunner(ApiTaskRunner):
 class Img2ImgApiRunner(ApiTaskRunner):
     def prepare(self):
         self._set_output_path(
-            dir_key='img2img_dir', subctrl_id=0, extension='png'
+            dir_key='img2img_dir', subctrl_id=1, extension='png'
         )
         self.url = f"http://{self.ip}:{self.port}/sdapi/v1/img2img"
 
     def _build_payload(self) -> dict:
         payload = super()._build_payload()
-        init_img = self._get_param('in_img_inp') or self._get_param('in_first_frame_inp')
+        init_img = image_to_pil(
+            self._get_param('in_img_inp') or self._get_param('in_first_frame_inp')
+        )
         if init_img is not None:
-            if isinstance(init_img, str):
-                init_img = Image.open(init_img)
-            elif not isinstance(init_img, Image.Image):
-                init_img = Image.fromarray(init_img)
-
             buf = io.BytesIO()
             init_img.save(buf, format="PNG")
             payload["init_images"] = [base64.b64encode(buf.getvalue()).decode('utf-8')]
@@ -349,6 +393,21 @@ class Img2ImgApiRunner(ApiTaskRunner):
             mask_img.save(m_buf, format="PNG")
             payload["mask"] = base64.b64encode(m_buf.getvalue()).decode('utf-8')
             payload["inpainting_mask_invert"] = self._get_param('in_invert_mask', False)
+
+        strength = self._get_param('in_strength', 0.75)
+        if strength not in (None, ''):
+            payload["denoising_strength"] = float(strength)
+
+        if self._get_param('in_img_cfg_bool'):
+            try:
+                img_cfg = float(self._get_param('in_img_cfg'))
+            except (TypeError, ValueError):
+                img_cfg = None
+            if img_cfg is not None:
+                payload["prompt"] = self._merge_extra_args(
+                    payload["prompt"],
+                    {"sample_params": {"guidance": {"img_cfg": img_cfg}}},
+                )
         return payload
 
 
@@ -364,10 +423,9 @@ class ImgEditApiRunner(ApiTaskRunner):
 
         form_data = {
             "prompt": prompt,
-            "n": str(self._get_param('in_batch_count', 1)),
-            "size": f"{self._get_param('in_width')}x{self._get_param('in_height')}",
-            "sampler_name": self._get_param('in_sampling', 'Euler a'),
-            "scheduler": self._get_param('in_scheduler', 'discrete'),
+            "n": str(self._int_param('in_batch_count', 1)),
+            "size": (f"{self._int_param('in_width', 512)}x"
+                    f"{self._int_param('in_height', 512)}"),
             "output_format": "png"
         }
 
@@ -379,19 +437,9 @@ class ImgEditApiRunner(ApiTaskRunner):
                 init_imgs = [init_imgs]
 
             for idx, img_item in enumerate(init_imgs):
-                if isinstance(img_item, tuple):
-                    img_val = img_item[0]
-                elif isinstance(img_item, dict) and "name" in img_item:
-                    img_val = img_item["name"]
-                else:
-                    img_val = img_item
-
-                if isinstance(img_val, str):
-                    img_obj = Image.open(img_val)
-                elif isinstance(img_val, Image.Image):
-                    img_obj = img_val
-                else:
-                    img_obj = Image.fromarray(img_val)
+                img_obj = image_to_pil(img_item)
+                if img_obj is None:
+                    continue
 
                 buf = io.BytesIO()
                 img_obj.save(buf, format="PNG")

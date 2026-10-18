@@ -15,7 +15,12 @@ SAMPLERS = sd_options.get_opt("samplers")
 SCHEDULERS = sd_options.get_opt("schedulers")
 MODELS = [
     "Checkpoint", "UNET", "VAE", "clip_g", "clip_l", "t5xxl", "llm",
-    "TAESD", "Lora", "Embeddings", "Upscaler", "ControlNet"
+    "tokenizer", "TAESD", "Lora", "Embeddings", "Upscaler", "ControlNet"
+]
+BUILTIN_UPSCALERS = [
+    "Lanczos", "Nearest", "Latent", "Latent (nearest)",
+    "Latent (nearest-exact)", "Latent (antialiased)",
+    "Latent (bicubic)", "Latent (bicubic antialiased)"
 ]
 CIRCULAR_PADDING = ["None", "Circular", "Circular X", "Circular Y"]
 RNG = ['Default'] + sd_options.get_opt("rng")
@@ -27,6 +32,11 @@ CACHE_MODE = [
     "taylorseer", "cache-dit", "spectrum"
 ]
 SCM_POLICY = ["none", "dynamic", "static"]
+LOG_LEVEL = [
+    "debug", "verbose", "info",
+    "warn", "error"
+]
+
 RELOAD_SYMBOL = '\U0001F504'
 RANDOM_SYMBOL = '\U0001F3B2'
 SWITCH_V_SYMBOL = '\u2195'
