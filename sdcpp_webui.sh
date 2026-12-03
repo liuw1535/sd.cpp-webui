@@ -13,13 +13,15 @@ Options:
     -h or --help:            Show this help
     --server                 Enable stable-diffusion.cpp's server mode
     --listen:                Share sd.cpp-webui on your local network
+    --share                  Share sd.cpp-webui online with a link
     --autostart:             Open the UI automatically
     --credentials:           Enable password protection using credentials.json
                              Expected format: {"username1": "password1", "username2": "password2"}
     --allow-insecure-dir:    Allows the usage of external or linked directories based on config.json
+    --extensions             Enable extensions (asks before installing their requirements)
 
 EOF
-exit 0
+exit "${1:-0}"
 }
 
 for arg in "$@"; do
@@ -30,11 +32,11 @@ for arg in "$@"; do
     --server)
       SERVER_MODE=1
       ;;
-    --listen|--autostart|--credentials|--allow-insecure-dir)
+    --listen|--share|--autostart|--credentials|--allow-insecure-dir|--extensions)
       ;;
     *)
       printf "Error: Unknown command parameter: %s\n" "$arg" >&2
-      print_help
+      print_help 1
       ;;
   esac
 done
@@ -52,25 +54,37 @@ elif [ ! -x "sd-cli" ] && ! command -v "sd-cli" > /dev/null && \
   exit 1
 fi
 
-if [ ! -d "venv" ]; then
-    echo "Creating virtual environment..."
-    python3 -m venv venv
+# One-time migration of the legacy environment name
+if [ -d venv ] && [ ! -d .venv ]; then
+    mv venv .venv
 fi
 
-echo "Activating virtual environment..."
-source "venv/bin/activate"
-
-if pip freeze | grep -q -F -f requirements.txt; then
-    echo "Requirements are satisfied."
+# Prefer a system uv; otherwise install uv into the project's .venv
+if command -v uv > /dev/null; then
+    UV=uv
+elif [ -x ".venv/bin/uv" ]; then
+    UV=".venv/bin/uv"
 else
-    echo "Installing requirements..."
-    pip install -r requirements.txt --upgrade pip
-    echo "Requirements installed."
+    echo "uv was not found: creating .venv and installing uv in it..."
+    if ! python3 -m venv .venv || ! .venv/bin/python -m pip install --disable-pip-version-check "uv==0.13.10"; then
+        echo "Error: failed to set up uv."
+        exit 1
+    fi
+    UV=".venv/bin/uv"
+fi
+
+# Sync the dependencies from uv.lock; a no-op when they are already
+# installed. --inexact keeps extension-installed packages, --no-dev
+# skips the dev group, --locked refuses to rewrite the lockfile.
+echo "Syncing dependencies..."
+if ! "$UV" sync --inexact --no-dev --locked; then
+    echo "Error: failed to sync the dependencies."
+    exit 1
 fi
 
 if [ $# -eq 0 ]; then
-    printf "Starting the WebUI...\n\n"
+    printf "\nStarting the WebUI...\n\n"
 else
-    printf "Starting the WebUI with arguments: %s\n\n" "$*"
+    printf "\nStarting the WebUI with arguments: %s\n\n" "$*"
 fi
-python3 sdcpp_webui.py "$@"
+".venv/bin/python" main.py "$@"

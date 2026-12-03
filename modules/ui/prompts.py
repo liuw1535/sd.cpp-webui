@@ -3,6 +3,7 @@
 import gradio as gr
 
 from modules.shared_instance import prompt_manager
+
 from .constants import RELOAD_SYMBOL
 
 
@@ -21,8 +22,10 @@ def create_prompts_ui(nprompt_support=True):
         if not name:
             gr.Warning("Please select a prompt to delete.")
             return gr.skip()
-        prompt_manager.delete_prompt(name)
-        gr.Info(f"Prompt '{name}' has been deleted.")
+        if prompt_manager.delete_prompt(name):
+            gr.Info(f"Prompt '{name}' has been deleted.")
+        else:
+            gr.Warning(f"Prompt '{name}' was not found.")
         return gr.update(choices=prompt_manager.get_prompts(), value=None)
 
     def refresh_prompt_list():
@@ -63,7 +66,6 @@ def create_prompts_ui(nprompt_support=True):
                     save_prompt_btn = gr.Button(
                         value="Save prompt", size="lg",
                     )
-
     with gr.Row():
         pprompt = gr.Textbox(
             placeholder="Positive prompt\nUse loras from the loras folder with: <lora:lora_name:lora_strength>, for example: <lora:anime:0.8>",

@@ -4,8 +4,8 @@ from functools import partial
 
 import gradio as gr
 
-from modules.utils.ui_events import update_interactivity
 from modules.shared_instance import config
+from modules.utils.ui_events import update_interactivity
 
 
 def create_vae_tiling_ui():
@@ -26,8 +26,9 @@ def create_vae_tiling_ui():
             interactive=config.get('def_vae_tiling')
         )
         vae_tile_size = gr.Number(
-            label="VAE Tile size",
-            minimum=1,
+            label="VAE Tile size (pixels)",
+            info="0 leaves it to sd.cpp (256)",
+            minimum=0,
             maximum=1024,
             step=1,
             value=config.get('def_vae_tile_size'),
@@ -49,6 +50,15 @@ def create_vae_tiling_ui():
         temporal_tiling = gr.Checkbox(
             label="Temporal tiling for LTX video VAE decode",
             value=config.get('def_temporal_tiling'),
+            interactive=True
+        )
+        extra_tiling_args = gr.Textbox(
+            label="Extra tiling args",
+            value=config.get('def_extra_tiling_args'),
+            placeholder="key=value, comma-separated",
+            info="Video VAEs: temporal_tile_frames (default 4), "
+                 "temporal_tile_overlap (default 1). Wan2.2 TI2V 5B: "
+                 "temporal_decode_frames (default 1)",
             interactive=True
         )
 
@@ -74,5 +84,6 @@ def create_vae_tiling_ui():
         'in_vae_tile_size': vae_tile_size,
         'in_vae_relative_bool': vae_relative_bool,
         'in_vae_relative_tile_size': vae_relative_tile_size,
-        'in_temporal_tiling': temporal_tiling
+        'in_temporal_tiling': temporal_tiling,
+        'in_extra_tiling_args': extra_tiling_args
     }

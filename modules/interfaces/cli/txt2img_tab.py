@@ -3,45 +3,51 @@
 import gradio as gr
 
 from modules.core.cli.sdcpp_cli import txt2img
-from modules.utils.ui_events import (
-    get_ordered_inputs, bind_generation_pipeline,
-    unet_tab_switch, ckpt_tab_switch,
-    refresh_all_options
-)
+from modules.extensions.ui import create_extensions_ui
 from modules.shared_instance import subprocess_manager
-from modules.ui.models import create_img_model_sel_ui
-from modules.ui.loras import (
-    create_lora_sel_ui, bind_lora_events
-)
-from modules.ui.prompts import create_prompts_ui
-from modules.ui.model_presets import (
-    create_model_presets_ui, bind_model_presets_events
-)
-from modules.ui.generation_settings import (
-    create_quant_ui, create_generation_settings_ui,
-    create_bottom_generation_settings_ui
-)
-from modules.ui.upscale import create_upscl_ui
-from modules.ui.hires import create_hires_ui
+from modules.ui.adetailer import create_adetailer_ui
+from modules.ui.cache import create_cache_ui
+from modules.ui.circular import create_circular_ui
 from modules.ui.controlnet import create_cnnet_ui
+from modules.ui.deprecated import create_deprecated_ui
+from modules.ui.environment import create_env_ui
+from modules.ui.eta import create_eta_ui
+from modules.ui.extra import create_extras_ui
+from modules.ui.generation_area import create_generation_area
+from modules.ui.generation_settings import (
+    create_bottom_generation_settings_ui,
+    create_generation_settings_ui,
+    create_quant_ui,
+)
+from modules.ui.hires import create_hires_ui
 from modules.ui.img_preprocess import create_img_preprocess_ui
-from modules.ui.slg import create_slg_ui
+from modules.ui.ipadapter import create_ipadapter_ui
+from modules.ui.loras import bind_lora_events, create_lora_sel_ui
+
 # from modules.ui.chroma import create_chroma_ui
 # from modules.ui.qwen import create_qwen_ui
 from modules.ui.model_args import create_model_args_ui
-from modules.ui.circular import create_circular_ui
-from modules.ui.photomaker import create_photomaker_ui
-from modules.ui.timestep_shift import create_timestep_shift_ui
-from modules.ui.eta import create_eta_ui
-from modules.ui.taesd import create_taesd_ui
-from modules.ui.vae_tiling import create_vae_tiling_ui
-from modules.ui.cache import create_cache_ui
-from modules.ui.extra import create_extras_ui
+from modules.ui.model_presets import bind_model_presets_events, create_model_presets_ui
+from modules.ui.models import create_img_model_sel_ui
 from modules.ui.output import create_output_ui
-from modules.ui.preview import create_preview_ui
 from modules.ui.performance import create_performance_ui
-from modules.ui.deprecated import create_deprecated_ui
-from modules.ui.environment import create_env_ui
+from modules.ui.photomaker import create_photomaker_ui
+from modules.ui.preview import create_preview_ui
+from modules.ui.prompts import create_prompts_ui
+from modules.ui.pulid import create_pulid_ui
+from modules.ui.slg import create_slg_ui
+from modules.ui.taesd import create_taesd_ui
+from modules.ui.timestep_shift import create_timestep_shift_ui
+from modules.ui.upscale import create_upscl_ui
+from modules.ui.vae_tiling import create_vae_tiling_ui
+from modules.utils.ui_events import (
+    bind_generation_pipeline,
+    ckpt_tab_switch,
+    get_ordered_inputs,
+    refresh_all_options,
+    unet_tab_switch,
+)
+
 # from modules.ui.experimental import create_experimental_ui
 
 
@@ -101,6 +107,14 @@ with gr.Blocks() as txt2img_block:
                 cnnet_ui = create_cnnet_ui()
                 inputs_map.update(cnnet_ui)
 
+                # ADetailer
+                adetailer_ui = create_adetailer_ui()
+                inputs_map.update(adetailer_ui)
+
+                # IP-Adapter
+                ip_adapter_ui = create_ipadapter_ui()
+                inputs_map.update(ip_adapter_ui)
+
                 # Image Preprocessing
                 img_preprocess_ui = create_img_preprocess_ui()
                 inputs_map.update(img_preprocess_ui)
@@ -124,6 +138,10 @@ with gr.Blocks() as txt2img_block:
                 # PhotoMaker
                 photomaker_ui = create_photomaker_ui()
                 inputs_map.update(photomaker_ui)
+
+                # PuLID
+                pulid_ui = create_pulid_ui()
+                inputs_map.update(pulid_ui)
 
                 # Timestep shift
                 timestep_shift_ui = create_timestep_shift_ui()
@@ -179,67 +197,18 @@ with gr.Blocks() as txt2img_block:
             # experimental_ui = create_experimental_ui()
             # inputs_map.update(experimental_ui)
 
+            # Sections added by extensions
+            inputs_map.update(create_extensions_ui('txt2img'))
+
             with gr.Row():
-                refresh_opt = gr.Button(
-                    value="Refresh sd options"
+                refresh_choices = gr.Button(
+                    value="Refresh sd choices"
                 )
 
         # Output
         with gr.Column(scale=1):
-            with gr.Group():
-                with gr.Row():
-                    gen_btn = gr.Button(
-                        value="Generate", size="lg",
-                        variant="primary"
-                    )
-                    kill_btn = gr.Button(
-                        value="Stop", size="lg",
-                        variant="stop"
-                    )
-                with gr.Row():
-                    queue_tracker = gr.Textbox(
-                        show_label=False,
-                        visible=False
-                    )
-                with gr.Row():
-                    progress_slider = gr.Slider(
-                        minimum=0,
-                        maximum=100,
-                        value=0,
-                        interactive=False,
-                        visible=False,
-                        label="Progress",
-                    )
-                with gr.Row():
-                    progress_textbox = gr.Textbox(
-                        label="Status:",
-                        visible=False,
-                        interactive=False
-                    )
-                with gr.Row():
-                    img_final = gr.Gallery(
-                        label="Generated images",
-                        show_label=False,
-                        columns=[3],
-                        rows=[1],
-                        object_fit="contain",
-                        height="auto"
-                    )
-                with gr.Row():
-                    stats = gr.Textbox(
-                        label="Statistics:",
-                        show_label=True,
-                        value="",
-                        interactive=False
-                    )
-                with gr.Row():
-                    command = gr.Textbox(
-                        label="stable-diffusion.cpp command:",
-                        show_label=True,
-                        value="",
-                        interactive=False,
-                        buttons=['copy'],
-                    )
+            (gen_btn, kill_btn, queue_tracker, progress_bar, img_final,
+             stats, command) = create_generation_area()
 
     ordered_keys, ordered_components = get_ordered_inputs(inputs_map)
 
@@ -253,14 +222,10 @@ with gr.Blocks() as txt2img_block:
         preset_flag=is_loading_preset
     )
 
-    timer = gr.Timer(value=0.1, active=False)
-
     ui_outputs = {
         'gen_btn': gen_btn,
-        'timer': timer,
         'command': command,
-        'progress_slider': progress_slider,
-        'progress_textbox': progress_textbox,
+        'progress_bar': progress_bar,
         'stats': stats,
         'img_final': img_final,
         'queue_tracker': queue_tracker
@@ -333,7 +298,7 @@ with gr.Blocks() as txt2img_block:
         ]
     )
 
-    refresh_opt.click(
+    refresh_choices.click(
         refresh_all_options,
         inputs=[],
         outputs=[

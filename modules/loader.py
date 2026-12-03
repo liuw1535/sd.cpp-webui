@@ -1,15 +1,11 @@
 """sd.cpp-webui - Model loader module"""
 
 import os
-import httpx
-from typing import List
 
 import gradio as gr
+import httpx
 
-from modules.shared_instance import (
-    config, current_mode, server_state
-)
-
+from modules.shared_instance import config, current_mode, server_state
 
 SUPPORTED_EXTENSIONS = (".gguf", ".safetensors", ".sft", ".pth", ".ckpt")
 MODEL_DIR_MAP = {
@@ -21,15 +17,19 @@ MODEL_DIR_MAP = {
     "t5xxl": config.get('txt_enc_dir'),
     "llm": config.get('txt_enc_dir'),
     "tokenizer": config.get('tokenizer_dir'),
-    "taesd": config.get('taesd_dir'),
+    "TAESD": config.get('taesd_dir'),
     "Lora": config.get('lora_dir'),
     "Embeddings": config.get('emb_dir'),
-    "Upscalers": config.get('upscl_dir'),
-    "ControlNet": config.get('cnnet_dir')
+    "Upscaler": config.get('upscl_dir'),
+    "ControlNet": config.get('cnnet_dir'),
+    "ADetailer": config.get('ad_dir'),
+    "IP-Adapter": config.get('ipadapter_dir'),
+    "PuLID": config.get('pulid_dir'),
+    "AnimateDiff": config.get('animatediff_dir')
 }
 
 
-def get_models(models_folder: str, extensions=SUPPORTED_EXTENSIONS) -> List[str]:
+def get_models(models_folder: str, extensions=SUPPORTED_EXTENSIONS) -> list[str]:
     """
     Lists all supported models in a folder.
 
@@ -40,7 +40,7 @@ def get_models(models_folder: str, extensions=SUPPORTED_EXTENSIONS) -> List[str]
     Returns:
         List[str]: A list of model filenames or an empty list.
     """
-    if not os.path.isdir(models_folder):
+    if not models_folder or not os.path.isdir(models_folder):
         print(f"The {models_folder} folder does not exist.")
         return []
 
@@ -77,7 +77,7 @@ def reload_models(models_folder: str, extensions=SUPPORTED_EXTENSIONS) -> gr.Dro
     return gr.update(choices=get_models(models_folder, extensions))
 
 
-def get_loras() -> List[str]:
+def get_loras() -> list[str]:
     """
     Lists all the available LoRAs.
 

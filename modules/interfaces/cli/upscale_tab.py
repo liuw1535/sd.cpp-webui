@@ -5,20 +5,21 @@ from functools import partial
 import gradio as gr
 
 from modules.core.cli.sdcpp_cli import upscale
-from modules.utils.ui_events import (
-    get_ordered_inputs, update_interactivity
-)
-from modules.utils.image_utils import (
-    switch_sizes, size_updater
-)
-from modules.shared_instance import (
-    config, subprocess_manager
-)
-from modules.loader import (
-    get_models, reload_models
-)
+from modules.extensions.host import register_generator
+from modules.loader import get_models, reload_models
+from modules.shared_instance import config, subprocess_manager
+from modules.ui.constants import LOG_LEVEL, RELOAD_SYMBOL, SWITCH_V_SYMBOL
 from modules.ui.environment import create_env_ui
-from modules.ui.constants import RELOAD_SYMBOL, SWITCH_V_SYMBOL, LOG_LEVEL
+from modules.ui.progress import create_progress_bar
+from modules.utils.image_utils import size_updater, switch_sizes
+from modules.utils.ui_events import (
+    OUTPUT_GALLERY_CLASS,
+    get_ordered_inputs,
+    update_interactivity,
+)
+
+# Extensions can run an upscale too (api.generate)
+register_generator('upscale', upscale)
 
 
 with gr.Blocks() as upscale_block:
@@ -116,12 +117,9 @@ with gr.Blocks() as upscale_block:
                         step=1,
                         value=config.get('def_compression_quality')
                     )
-                    flash_attn = gr.Checkbox(
-                        label="Flash Attention", value=config.get('def_flash_attn')
-                    )
-                    diffusion_conv_direct = gr.Checkbox(
-                        label="Conv2D Direct for diffusion",
-                        value=config.get('def_diffusion_conv_direct')
+                    upscale_conv_direct = gr.Checkbox(
+                        label="Conv2D Direct for upscaler",
+                        value=config.get('def_upscale_conv_direct')
                     )
                     color = gr.Checkbox(
                         label="Color", value=config.get('def_color')
@@ -148,20 +146,7 @@ with gr.Blocks() as upscale_block:
                         variant="stop"
                     )
                 with gr.Row():
-                    progress_slider = gr.Slider(
-                        minimum=0,
-                        maximum=100,
-                        value=0,
-                        interactive=False,
-                        visible=False,
-                        label="Progress"
-                    )
-                with gr.Row():
-                    progress_textbox = gr.Textbox(
-                        label="Status:",
-                        visible=False,
-                        interactive=False
-                    )
+                    progress_bar = create_progress_bar()
                 with gr.Row():
                     img_final = gr.Gallery(
                         label="Generated images",
@@ -170,6 +155,8 @@ with gr.Blocks() as upscale_block:
                         rows=[1],
                         object_fit="contain",
                         height="auto",
+                        buttons=["share", "download", "fullscreen"],
+                        elem_classes=[OUTPUT_GALLERY_CLASS],
                         interactive=False
                     )
                 with gr.Row():
@@ -177,7 +164,8 @@ with gr.Blocks() as upscale_block:
                         label="Statistics:",
                         show_label=True,
                         value="",
-                        interactive=False
+                        interactive=False,
+                        visible=False
                     )
                 with gr.Row():
                     command = gr.Textbox(
@@ -196,8 +184,7 @@ with gr.Blocks() as upscale_block:
         'in_upscl_rep': upscl_rep,
         'in_upscl_tile_size': upscl_tile_size,
         'in_output': output,
-        'in_flash_attn': flash_attn,
-        'in_diffusion_conv_direct': diffusion_conv_direct,
+        'in_upscale_conv_direct': upscale_conv_direct,
         'in_color': color,
         'in_disable_img_metadata': disable_img_metadata,
         'in_compression_quality': compression_quality,
@@ -232,7 +219,8 @@ with gr.Blocks() as upscale_block:
     upscl_btn.click(
         upscale_wrapper,
         inputs=ordered_components,
-        outputs=[command, progress_slider, progress_textbox, stats, img_final]
+        outputs=[command, progress_bar, stats, img_final],
+        show_progress_on=img_final
     )
 
     kill_btn.click(

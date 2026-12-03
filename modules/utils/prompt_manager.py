@@ -1,7 +1,6 @@
 """sd.cpp-webui - utils - prompt management module"""
 
 import os
-from typing import Tuple, List
 
 from .file_utils import load_json, save_json
 
@@ -11,7 +10,7 @@ DEFAULT_PROMPTS_PATH = os.path.join('user_data', 'prompts.json')
 class PromptManager:
     """Handles loading, saving and managing user-defined prompts."""
 
-    def __init__(self, prompt_path: str = None):
+    def __init__(self, prompt_path: str | None = None):
         self.prompts_path = os.getenv(
             'SD_WEBUI_PROMPTS_PATH', prompt_path or DEFAULT_PROMPTS_PATH
         )
@@ -28,9 +27,9 @@ class PromptManager:
         """Saves the current prompts dictionary to disk."""
         save_json(self.prompts_path, self.prompts)
 
-    def get_prompts(self) -> List[str]:
+    def get_prompts(self) -> list[str]:
         """Returns a list of saved prompts."""
-        return sorted(list(self.prompts.keys()))
+        return sorted(self.prompts.keys())
 
     def add_prompt(self, name: str, positive: str, negative: str):
         """Adds or updates a prompt."""
@@ -41,13 +40,15 @@ class PromptManager:
         }
         self.save_prompts()
 
-    def delete_prompt(self, name: str):
-        """Deletes a prompt."""
+    def delete_prompt(self, name: str) -> bool:
+        """Deletes a prompt. Returns True if deleted, False if not found."""
         if name in self.prompts:
             del self.prompts[name]
             self.save_prompts()
+            return True
+        return False
 
-    def get_prompt(self, name: str) -> Tuple[str, str]:
+    def get_prompt(self, name: str) -> tuple[str, str]:
         """Retrieves a specific prompt as two generate strings for Gradio."""
         prompt = self.prompts.get(name, {'positive': '', 'negative': ''})
         return prompt['positive'], prompt['negative']

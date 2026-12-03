@@ -1,14 +1,15 @@
 """sd.cpp-webui - utils - metadata generation and parsing module"""
 
+import json
 import os
 import re
-import json
-from typing import Any, Dict, Optional
+from typing import Any
+
 from PIL import Image, PngImagePlugin
 
 
 def build_a1111_metadata(
-    params: Dict[str, Any], seed: int, default_vae: str = 'unknown'
+    params: dict[str, Any], seed: int, default_vae: str = 'unknown'
 ) -> str:
     """
     Constructs an A1111-formatted metadata string.
@@ -30,6 +31,11 @@ def build_a1111_metadata(
     vae_path = str(params.get('in_ckpt_vae', 'unknown'))
     vae_name = os.path.basename(vae_path)
 
+    # 'Default' leaves the scheduler to sd.cpp: it isn't a scheduler name.
+    # (A 'Default' sampler stays: the sampler is always the first word, which
+    # is how parse_a1111_text reads it back.)
+    if str(scheduler).strip() == 'Default':
+        scheduler = ''
     full_sampler = f"{sampler} {scheduler}".strip()
 
     meta_str = f"{pprompt}\n"
@@ -39,7 +45,7 @@ def build_a1111_metadata(
     meta_str += (
         f"Steps: {steps}, CFG scale: {cfg}, Seed: {seed}, "
         f"Size: {width}x{height}, Model: {model_name}, "
-        f"RNG: {rng}, Sampler RNG: {sampler_rng} , "
+        f"RNG: {rng}, Sampler RNG: {sampler_rng}, "
         f"Sampler: {full_sampler}, "
         f"VAE: {vae_name}, Version: sd.cpp-webui"
     )
@@ -53,13 +59,14 @@ def save_image_with_metadata(
     """
     Saves a PIL Image with A1111-style parameters
     written to the tEXt chunk.
+    Currently unused, sd.cpp embeds its own metadata.
     """
     pnginfo = PngImagePlugin.PngInfo()
     pnginfo.add_text("parameters", metadata_string)
     image.save(target_path, format="PNG", pnginfo=pnginfo)
 
 
-def parse_png_metadata(img_path: str) -> Optional[str]:
+def parse_png_metadata(img_path: str) -> str | None:
     """Reads the tEXt chunk from a PNG file to get metadata."""
     try:
         with open(img_path, 'rb') as file:
@@ -90,7 +97,7 @@ def parse_png_metadata(img_path: str) -> Optional[str]:
     return None
 
 
-def parse_jpg_metadata(img_path: str) -> Optional[str]:
+def parse_jpg_metadata(img_path: str) -> str | None:
     """Extracts UserComment EXIF data from a JPG file."""
     try:
         with Image.open(img_path) as img:
@@ -108,7 +115,7 @@ def parse_jpg_metadata(img_path: str) -> Optional[str]:
     return "JPG: No EXIF data found."
 
 
-def parse_comfyui_workflow(text_data: str) -> Optional[Dict[str, Any]]:
+def parse_comfyui_workflow(text_data: str) -> dict[str, Any] | None:
     """
     Parses a ComfyUI JSON workflow using match-case
     and a data-driven approach.
@@ -160,7 +167,76 @@ def parse_comfyui_workflow(text_data: str) -> Optional[Dict[str, Any]]:
         return None
 
 
-def parse_a1111_text(text_data: str) -> Dict[str, Any]:
+SDCPP_SEPARATOR = "SDCPP: "
+SDCPP_SCHEMA = "sdcpp.generation/v1"
+
+
+def find_sdcpp_generation(text_data: str) -> tuple | None:
+    """
+    Finds the sd.cpp record in the metadata
+    ("<infotext>, SDCPP: <JSON>" or the JSON alone).
+    Returns: (infotext, record) or None
+    """
+    if not text_data:
+        return None
+    stripped = text_data.strip()
+    if stripped.startswith('{'):
+        try:
+            record = json.loads(stripped)
+        except json.JSONDecodeError:
+            record = None
+        if isinstance(record, dict) and record.get('schema') == SDCPP_SCHEMA:
+            return "", record
+    end = len(text_data)
+    while True:
+        # The JSON is last, a prompt containing "SDCPP: " is skipped
+        idx = text_data.rfind(SDCPP_SEPARATOR, 0, end)
+        if idx < 0:
+            return None
+        try:
+            record = json.loads(text_data[idx + len(SDCPP_SEPARATOR):])
+        except json.JSONDecodeError:
+            end = idx
+            continue
+        if isinstance(record, dict) and record.get('schema') == SDCPP_SCHEMA:
+            infotext = text_data[:idx].rstrip()
+            infotext = infotext.removesuffix(',')
+            return infotext, record
+        end = idx
+
+
+def parse_sdcpp_generation(text_data: str) -> dict[str, Any] | None:
+    """
+    Parses the sd.cpp record. Unlike the infotext, it uses the raw
+    sampler and scheduler names, like the WebUI dropdowns.
+    Returns None if there's no record or no generation settings.
+    """
+    found = find_sdcpp_generation(text_data)
+    if not found:
+        return None
+    record = found[1]
+    # ADetailer keeps the generation settings in inpaint_params
+    record = record.get('inpaint_params', record)
+    sampling = record.get('sample_params')
+    if not isinstance(sampling, dict):
+        return None
+
+    params = {
+        'pprompt': record.get('prompt', ""),
+        'nprompt': record.get('negative_prompt', ""),
+        'steps': sampling.get('sample_steps'),
+        'sampler': sampling.get('sample_method', ""),
+        'scheduler': sampling.get('scheduler', ""),
+        'cfg': (sampling.get('guidance') or {}).get('txt_cfg'),
+    }
+    try:
+        params['seed'] = int(record.get('seed'))
+    except (TypeError, ValueError):
+        params['seed'] = None
+    return params
+
+
+def parse_a1111_text(text_data: str) -> dict[str, Any]:
     """
     Parses A1111-style text metadata, now separating sampler and scheduler
     based on the first space.
@@ -211,7 +287,7 @@ def parse_a1111_text(text_data: str) -> Dict[str, Any]:
     return params
 
 
-def extract_params_from_text(text_data: str) -> Dict[str, Any]:
+def extract_params_from_text(text_data: str) -> dict[str, Any]:
     """
     Extracts generation parameters by dispatching to the correct parser.
     """
@@ -222,6 +298,10 @@ def extract_params_from_text(text_data: str) -> Dict[str, Any]:
 
     if not text_data:
         return default_params
+
+    sdcpp_params = parse_sdcpp_generation(text_data)
+    if sdcpp_params:
+        return {**default_params, **sdcpp_params}
 
     comfy_params = parse_comfyui_workflow(text_data)
     if comfy_params:

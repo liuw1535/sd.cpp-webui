@@ -18,9 +18,9 @@ def reset_server_state():
     server_state.running = saved['running']
     server_state.latest_update = saved['latest_update']
     if 'ip' in saved:
-        setattr(server_state, 'ip', saved['ip'])
+        server_state.ip = saved['ip']
     if 'port' in saved:
-        setattr(server_state, 'port', saved['port'])
+        server_state.port = saved['port']
 
 
 def test_get_active_model_name_offline_sentinel(mocker):
@@ -42,10 +42,10 @@ def test_wrapper_calls_get_active_model_name_once(mocker):
         sm, 'get_active_model_name', return_value='model.gguf'
     )
     mocker.patch.object(
-        sm.queue_manager, 'get_status', return_value={'is_running': False}
+        sm.queue_manager, 'is_running', return_value=False
     )
 
-    status, btn, slider, text = sm.server_status_monitor_wrapper(
+    status, btn, _slider, _text = sm.server_status_monitor_wrapper(
         '127.0.0.1', 7860
     )
 
@@ -55,22 +55,43 @@ def test_wrapper_calls_get_active_model_name_once(mocker):
 
 
 def test_wrapper_offline_status(mocker):
-    """Offline sentinel maps to an unreachable status with a dead button."""
+    """
+    While the server process runs, an unanswered probe means it is still
+    starting (the port isn't bound yet): a 'Starting' status, dead button.
+    """
     import modules.core.server.status_monitor as sm
 
     mocker.patch.object(
         sm, 'get_active_model_name', return_value='Offline'
     )
     mocker.patch.object(
-        sm.queue_manager, 'get_status', return_value={'is_running': False}
+        sm.queue_manager, 'is_running', return_value=False
     )
 
-    status, btn, slider, text = sm.server_status_monitor_wrapper(
+    status, btn, _slider, _text = sm.server_status_monitor_wrapper(
         '127.0.0.1', 7860
     )
 
-    assert status == 'Server unreachable (starting or crashed)'
+    assert status == 'Starting (waiting for server...)'
     assert btn['interactive'] is False
+
+
+def test_wrapper_crashed_status(mocker):
+    """A dead process is reported as crashed, not as 'starting'."""
+    import modules.core.server.status_monitor as sm
+    from modules.shared_instance import server_state
+
+    server_state.running = False
+    mocker.patch.object(server_state, 'last_exit_code', 1, create=True)
+    probe = mocker.patch.object(sm, 'get_active_model_name')
+
+    status, btn, _slider, _text = sm.server_status_monitor_wrapper(
+        '127.0.0.1', 7860
+    )
+
+    assert status == 'Crashed (exit code 1)'
+    assert btn['interactive'] is False
+    probe.assert_not_called()          # no HTTP probe for a dead process
 
 
 def _make_runner():
@@ -109,7 +130,7 @@ def test_api_runner_http_error_yielded(mocker):
     runner = _make_runner()
     result = _drain_run(runner)
 
-    stats_update = result[3]
+    stats_update = result[2]
     assert stats_update['value'] == (
         'Error: server returned HTTP 400 invalid lora path'
     )
@@ -130,6 +151,6 @@ def test_api_runner_exception_yielded(mocker):
     runner = _make_runner()
     result = _drain_run(runner)
 
-    stats_update = result[3]
+    stats_update = result[2]
     assert stats_update['value'] == 'Error: ConnectError: connection refused'
     assert ApiTaskRunner._lora_lookup_cache == {}

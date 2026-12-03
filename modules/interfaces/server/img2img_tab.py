@@ -4,53 +4,62 @@ from functools import partial
 
 import gradio as gr
 
-from modules.core.server.sdcpp_server import img2img_api
-from modules.core.server.manager import (
-    start_server, stop_server
-)
-from modules.core.server.status_monitor import server_status_monitor_wrapper
-from modules.utils.image_utils import size_updater
-from modules.utils.ui_events import (
-    get_ordered_inputs, bind_generation_pipeline,
-    unet_tab_switch, ckpt_tab_switch,
-    update_interactivity, refresh_all_options
+from modules.core.server.sdcpp_server import cancel_active_job, img2img_api
+from modules.extensions.ui import create_extensions_ui
+from modules.interfaces.server.controls import (
+    bind_server_controls,
+    create_listen_ui,
+    create_server_controls,
 )
 from modules.shared_instance import config
-from modules.ui.models import create_img_model_sel_ui
-from modules.ui.loras import (
-    create_lora_sel_ui, bind_lora_events
-)
-from modules.ui.prompts import create_prompts_ui
-from modules.ui.model_presets import (
-    create_model_presets_ui, bind_model_presets_events
-)
-from modules.ui.generation_settings import (
-    create_quant_ui, create_generation_settings_ui,
-    create_bottom_generation_settings_ui
-)
-from modules.ui.upscale import create_upscl_ui
-from modules.ui.controlnet import create_cnnet_ui
+from modules.ui.adetailer import create_adetailer_ui
+from modules.ui.cache import create_cache_ui
+
 # from modules.ui.chroma import create_chroma_ui
 # from modules.ui.qwen import create_qwen_ui
 from modules.ui.circular import create_circular_ui
-from modules.ui.photomaker import create_photomaker_ui
-from modules.ui.timestep_shift import create_timestep_shift_ui
-from modules.ui.eta import create_eta_ui
-from modules.ui.taesd import create_taesd_ui
-from modules.ui.vae_tiling import create_vae_tiling_ui
-from modules.ui.cache import create_cache_ui
-from modules.ui.extra import create_extras_ui
-from modules.ui.output import create_output_ui
-from modules.ui.performance import create_performance_ui
+from modules.ui.controlnet import create_cnnet_ui
 from modules.ui.deprecated import create_deprecated_ui
 from modules.ui.environment import create_env_ui
+from modules.ui.eta import create_eta_ui
+from modules.ui.extra import create_extras_ui
+from modules.ui.generation_area import create_generation_area
+from modules.ui.generation_settings import (
+    create_bottom_generation_settings_ui,
+    create_generation_settings_ui,
+    create_quant_ui,
+)
+from modules.ui.ipadapter import create_ipadapter_ui
+from modules.ui.loras import bind_lora_events, create_lora_sel_ui
+from modules.ui.model_presets import bind_model_presets_events, create_model_presets_ui
+from modules.ui.models import create_img_model_sel_ui
+from modules.ui.output import create_output_ui
+from modules.ui.performance import create_performance_ui
+from modules.ui.photomaker import create_photomaker_ui
+from modules.ui.prompts import create_prompts_ui
+from modules.ui.pulid import create_pulid_ui
+from modules.ui.taesd import create_taesd_ui
+from modules.ui.timestep_shift import create_timestep_shift_ui
+from modules.ui.upscale import create_upscl_ui
+from modules.ui.vae_tiling import create_vae_tiling_ui
+from modules.utils.image_utils import size_updater
+from modules.utils.ui_events import (
+    bind_generation_pipeline,
+    ckpt_tab_switch,
+    get_ordered_inputs,
+    refresh_all_options,
+    unet_tab_switch,
+    update_interactivity,
+)
+
 # from modules.ui.experimental import create_experimental_ui
 
 
 img2img_server_params = {}
 server_process = None
 
-with gr.Blocks()as img2img_server_block:
+
+with gr.Blocks() as img2img_server_block:
     inputs_map = {}
     # Directory Textboxes
     taesd_dir_txt = gr.Textbox(value=config.get('taesd_dir'), visible=False)
@@ -80,13 +89,23 @@ with gr.Blocks()as img2img_server_block:
         ):
             with gr.Tab("Image Enhancement"):
 
-                # Upscale
-                upscl_ui = create_upscl_ui()
-                inputs_map.update(upscl_ui)
-
                 # ControlNet
-                cnnet_ui = create_cnnet_ui()
+                cnnet_ui = create_cnnet_ui(inputs=False)
+                cnnet_ui = {'in_cnnet': cnnet_ui['in_cnnet']}
                 inputs_map.update(cnnet_ui)
+
+                # ADetailer
+                adetailer_ui = create_adetailer_ui(inputs=False)
+                adetailer_ui = {'in_ad_model': adetailer_ui['in_ad_model']}
+                inputs_map.update(adetailer_ui)
+
+                # IP-Adapter
+                ip_adapter_ui = create_ipadapter_ui(inputs=False)
+                ip_adapter_ui = {
+                    k: ip_adapter_ui[k]
+                    for k in ('in_ip_adapter', 'in_ip_adapter_clip_vision')
+                }
+                inputs_map.update(ip_adapter_ui)
 
                 # Chroma
                 # chroma_ui = create_chroma_ui()
@@ -104,26 +123,20 @@ with gr.Blocks()as img2img_server_block:
                 photomaker_ui = create_photomaker_ui()
                 inputs_map.update(photomaker_ui)
 
+                # PuLID
+                pulid_ui = create_pulid_ui()
+                inputs_map.update(pulid_ui)
+
             with gr.Tab("Advanced Settings"):
 
                 # TAESD
                 taesd_ui = create_taesd_ui()
                 inputs_map.update(taesd_ui)
 
-                # VAE Tiling
-                vae_tiling_ui = create_vae_tiling_ui()
-                inputs_map.update(vae_tiling_ui)
-
-                # Cache
-                cache_ui = create_cache_ui()
-                inputs_map.update(cache_ui)
-
-                # Output
-                output_ui = create_output_ui()
-                inputs_map.update(output_ui)
-
                 # Extra Settings
-                extras_ui = create_extras_ui()
+                extras_ui = create_extras_ui(generation=False)
+                del extras_ui['in_sigmas']
+                del extras_ui['in_extra_sample_args']
                 inputs_map.update(extras_ui)
 
                 # Performance Settings
@@ -138,44 +151,10 @@ with gr.Blocks()as img2img_server_block:
                 deprecated_ui = create_deprecated_ui()
                 inputs_map.update(deprecated_ui)
 
-            listen_ip = gr.Textbox(
-                label="Listen IP",
-                show_label=True,
-                value="127.0.0.1",
-                interactive=True
-            )
-            inputs_map['in_ip'] = listen_ip
+            listen_ui = create_listen_ui()
+            inputs_map.update(listen_ui)
 
-            port = gr.Number(
-                label="Port",
-                minimum=0,
-                maximum=65535,
-                value=1234,
-                interactive=True,
-                step=1
-            )
-            inputs_map['in_port'] = port
-
-    with gr.Group():
-        with gr.Row():
-            with gr.Column(scale=1):
-                with gr.Row():
-                    server_start = gr.Button(
-                        value="Start server", variant="primary"
-                    )
-                with gr.Row():
-                    server_stop = gr.Button(
-                        value="Stop server", variant="stop"
-                    )
-            with gr.Column(scale=1):
-                with gr.Row():
-                    server_status = gr.Textbox(
-                        label="Server & Model status:",
-                        show_label=True,
-                        value="Stopped (No Model Loaded)",
-                        interactive=False
-                    )
-                    server_status_timer = gr.Timer(value=1, active=False)
+    server_controls = create_server_controls()
 
     # Loras
     lora_ui = create_lora_sel_ui()
@@ -227,6 +206,27 @@ with gr.Blocks()as img2img_server_block:
 
             with gr.Tab("Image Enhancement"):
 
+                # Upscale
+                upscl_ui = create_upscl_ui()
+                inputs_map.update(upscl_ui)
+
+                # ControlNet
+                cnnet_inputs_ui = create_cnnet_ui(model_sel=False)
+                del cnnet_inputs_ui['in_cnnet']
+                inputs_map.update(cnnet_inputs_ui)
+
+                # ADetailer
+                adetailer_inputs_ui = create_adetailer_ui(model_sel=False)
+                del adetailer_inputs_ui['in_ad_bool']
+                del adetailer_inputs_ui['in_ad_model']
+                inputs_map.update(adetailer_inputs_ui)
+
+                # IP-Adapter
+                ip_adapter_inputs_ui = create_ipadapter_ui(model_sel=False)
+                del ip_adapter_inputs_ui['in_ip_adapter']
+                del ip_adapter_inputs_ui['in_ip_adapter_clip_vision']
+                inputs_map.update(ip_adapter_inputs_ui)
+
                 # Timestep shift
                 timestep_shift_ui = create_timestep_shift_ui()
                 inputs_map.update(timestep_shift_ui)
@@ -235,13 +235,38 @@ with gr.Blocks()as img2img_server_block:
                 eta_ui = create_eta_ui()
                 inputs_map.update(eta_ui)
 
+            with gr.Tab("Advanced Settings"):
+
+                # VAE Tiling
+                vae_tiling_ui = create_vae_tiling_ui()
+                inputs_map.update(vae_tiling_ui)
+
+                # Cache
+                cache_ui = create_cache_ui()
+                inputs_map.update(cache_ui)
+
+                # Output
+                output_ui = create_output_ui()
+                inputs_map.update(output_ui)
+
+                # Extra Settings
+                extras_gen_ui = create_extras_ui(launch=False)
+                extras_gen_ui = {
+                    k: extras_gen_ui[k]
+                    for k in ('in_sigmas', 'in_extra_sample_args')
+                }
+                inputs_map.update(extras_gen_ui)
+
             # Experimental
             # experimental_ui = create_experimental_ui()
             # inputs_map.update(experimental_ui)
 
+            # Sections added by extensions
+            inputs_map.update(create_extensions_ui('img2img'))
+
             with gr.Row():
-                refresh_opt = gr.Button(
-                    value="Refresh sd options"
+                refresh_choices = gr.Button(
+                    value="Refresh sd choices"
                 )
 
         # Output
@@ -253,87 +278,37 @@ with gr.Blocks()as img2img_server_block:
                 inputs_map['in_img_inp'] = img_inp_img2img_server
             with gr.Row():
                 with gr.Accordion(label="Mask", open=False):
-                    img_mask = gr.ImageEditor(
+                    img_mask = gr.Image(
                         sources="upload",
-                        type="filepath",
-                        layers=False
+                        type="filepath"
                     )
                 inputs_map['in_img_mask'] = img_mask
-            with gr.Group():
-                with gr.Row():
-                    gen_btn = gr.Button(
-                        value="Generate", size="lg",
-                        variant="primary", interactive=False
-                    )
-                with gr.Row():
-                    queue_tracker = gr.Textbox(
-                        show_label=False,
-                        visible=False
-                    )
-                with gr.Row():
-                    progress_slider = gr.Slider(
-                        minimum=0,
-                        maximum=100,
-                        value=0,
-                        interactive=False,
-                        visible=False,
-                        label="Progress"
-                    )
-                with gr.Row():
-                    progress_textbox = gr.Textbox(
-                        label="Status:",
-                        visible=False,
-                        interactive=False
-                    )
-                with gr.Row():
-                    img_final = gr.Gallery(
-                        label="Generated images",
-                        show_label=False,
-                        columns=[3],
-                        rows=[1],
-                        object_fit="contain",
-                        height="auto"
-                    )
-                with gr.Row():
-                    stats = gr.Textbox(
-                        label="Statistics:",
-                        show_label=True,
-                        value="",
-                        interactive=False
-                    )
-                with gr.Row():
-                    command = gr.Textbox(
-                        label="sdapi payload:",
-                        show_label=True,
-                        value="",
-                        interactive=False,
-                        buttons=['copy'],
-                    )
+            (gen_btn, kill_btn, queue_tracker, progress_bar, img_final,
+             stats, command) = create_generation_area(server=True)
 
     ordered_keys, ordered_components = get_ordered_inputs(inputs_map)
 
-    def start_server_wrapper(*args):
-        # Reconstruct the dictionary {key: value}
-        params = dict(zip(ordered_keys, args))
-        # Pass the dictionary to the original server function
-        return start_server(params)
-
-    server_start.click(
-        fn=start_server_wrapper,
-        inputs=ordered_components,
-        outputs=[server_status, server_status_timer, gen_btn]
+    _server_config_keys = (
+        list(model_ui['inputs'].keys())
+        + list(quant_ui.keys())
+        + list(cnnet_ui.keys())
+        + list(adetailer_ui.keys())
+        + list(ip_adapter_ui.keys())
+        + list(circular_ui.keys())
+        + list(photomaker_ui.keys())
+        + list(pulid_ui.keys())
+        + list(taesd_ui.keys())
+        + list(extras_ui.keys())
+        + list(performance_ui.keys())
+        + list(env_ui.keys())
+        + list(deprecated_ui.keys())
+        + ['in_ip', 'in_port']
     )
 
-    server_stop.click(
-        fn=stop_server,
-        inputs=[],
-        outputs=[server_status, server_status_timer, gen_btn]
-    )
-
-    server_status_timer.tick(
-        fn=server_status_monitor_wrapper,
-        inputs=[listen_ip, port],
-        outputs=[server_status, gen_btn, progress_slider, progress_textbox]
+    bind_server_controls(
+        img2img_server_block, server_controls, gen_btn,
+        [progress_bar, stats, command, img_final, queue_tracker],
+        _server_config_keys, inputs_map, ordered_keys, ordered_components
     )
 
     bind_lora_events(lora_ui, prompts_ui)
@@ -346,14 +321,10 @@ with gr.Blocks()as img2img_server_block:
         preset_flag=is_loading_preset
     )
 
-    timer = gr.Timer(value=0.1, active=False)
-
     ui_outputs = {
         'gen_btn': gen_btn,
-        'timer': timer,
         'command': command,
-        'progress_slider': progress_slider,
-        'progress_textbox': progress_textbox,
+        'progress_bar': progress_bar,
         'stats': stats,
         'img_final': img_final,
         'queue_tracker': queue_tracker
@@ -361,6 +332,12 @@ with gr.Blocks()as img2img_server_block:
 
     bind_generation_pipeline(
         img2img_api, ordered_keys, ordered_components, ui_outputs
+    )
+
+    kill_btn.click(
+        cancel_active_job,
+        inputs=[],
+        outputs=[]
     )
 
     # Interactive Bindings
@@ -419,7 +396,7 @@ with gr.Blocks()as img2img_server_block:
         ]
     )
 
-    refresh_opt.click(
+    refresh_choices.click(
         refresh_all_options,
         inputs=[],
         outputs=[

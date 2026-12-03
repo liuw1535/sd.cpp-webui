@@ -1,11 +1,10 @@
 """sd.cpp-webui - Utilities for video processing"""
 
-import struct
 import os
-from typing import Tuple, Optional
+import struct
 
 
-def get_avi_resolution(filepath: str) -> Tuple[Optional[int], Optional[int]]:
+def get_avi_resolution(filepath: str) -> tuple[int | None, int | None]:
     """
     Reads the width and height of an AVI file purely in native Python
     by searching the binary header for the 'avih' chunk.

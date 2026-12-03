@@ -1,7 +1,6 @@
 """sd.cpp-webui - utils - resolution preset management module"""
 
 import os
-from typing import List, Tuple
 
 from .file_utils import load_json, save_json
 
@@ -25,7 +24,7 @@ class ResolutionManager:
     User presets are stored in a JSON file.
     """
 
-    def __init__(self, resolutions_path: str = None):
+    def __init__(self, resolutions_path: str | None = None):
         self.resolutions_path = os.getenv(
             'SD_WEBUI_RESOLUTIONS_PATH',
             resolutions_path or DEFAULT_RESOLUTIONS_PATH
@@ -43,7 +42,7 @@ class ResolutionManager:
         """Saves the current user resolutions dictionary to disk."""
         save_json(self.resolutions_path, self.resolutions)
 
-    def get_resolutions(self) -> List[str]:
+    def get_resolutions(self) -> list[str]:
         """Returns built-in and user preset names."""
         return sorted(list(BUILTIN_RESOLUTIONS.keys()) + list(self.resolutions.keys()))
 
@@ -51,7 +50,7 @@ class ResolutionManager:
         """
         Adds a new user resolution preset.
         Returns False if the name is empty, a built-in preset,
-        or already in use.
+        already in use, or width/height is not a valid positive integer.
         """
         if not name or not str(name).strip():
             return False
@@ -61,7 +60,15 @@ class ResolutionManager:
         if clean_name in BUILTIN_RESOLUTIONS or clean_name in self.resolutions:
             return False
 
-        self.resolutions[clean_name] = {'width': int(width), 'height': int(height)}
+        try:
+            width = int(width)
+            height = int(height)
+        except (TypeError, ValueError):
+            return False
+        if width <= 0 or height <= 0:
+            return False
+
+        self.resolutions[clean_name] = {'width': width, 'height': height}
         self.save_resolutions()
         return True
 
@@ -77,7 +84,7 @@ class ResolutionManager:
         self.save_resolutions()
         return True
 
-    def get_resolution(self, name: str) -> Tuple[int, int] | None:
+    def get_resolution(self, name: str) -> tuple[int, int] | None:
         """Retrieves a specific resolution as a (width, height) tuple."""
         if not name:
             return None

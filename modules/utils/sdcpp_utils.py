@@ -6,23 +6,23 @@ import os
 import subprocess
 import sys
 import time
-from typing import Any, Dict, List
+from typing import Any
 
 from modules.gallery import get_next_media
-from modules.shared_instance import SD_CLI
+from modules.shared_instance import SD_EXE
 
 DEVICES_CACHE_PATH = os.path.join('user_data', 'devices_cache.json')
 
 
-def list_devices(timeout: int = 10) -> List[str]:
+def list_devices(timeout: int = 10) -> list[str]:
     """
-    Runs `sd-cli --list-devices` and returns the detected device names
+    Runs `<sd executable> --list-devices` and returns the detected device names
     (one per 'name<TAB>description' line). Returns [] on any failure.
     """
     try:
         result = subprocess.run(
-            [SD_CLI, '--list-devices'],
-            capture_output=True, text=True, timeout=timeout
+            [SD_EXE, '--list-devices'],
+            capture_output=True, text=True, timeout=timeout, check=False
         )
     except (subprocess.SubprocessError, OSError):
         return []
@@ -47,7 +47,7 @@ def restart_server():
     os.execv(sys.executable, [sys.executable] + new_args)
 
 
-def get_cached_devices() -> List[str]:
+def get_cached_devices() -> list[str]:
     """Returns the cached device list (empty list if no valid cache)."""
     try:
         with open(DEVICES_CACHE_PATH, encoding='utf-8') as f:
@@ -59,7 +59,7 @@ def get_cached_devices() -> List[str]:
     return []
 
 
-def refresh_device_cache() -> List[str]:
+def refresh_device_cache() -> list[str]:
     """
     Detects devices and overwrites the cache only on a successful
     detection (a failed run keeps the previous cache intact).
@@ -72,7 +72,7 @@ def refresh_device_cache() -> List[str]:
     return devices
 
 
-def extract_env_vars(params: Dict[str, Any]) -> Dict[str, str]:
+def extract_env_vars(params: dict[str, Any]) -> dict[str, str]:
     """
     Parses the params dictionary to find and extract environment
     variables, applying conditional logic as needed.
@@ -152,7 +152,7 @@ def generate_output_filename(
     return test_path
 
 
-def build_device_choices() -> List[str]:
+def build_device_choices() -> list[str]:
     """
     Returns the device dropdown choices: the 'default' sentinel first,
     followed by the cached detected devices.

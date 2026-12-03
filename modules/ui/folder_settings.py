@@ -4,7 +4,6 @@ import gradio as gr
 
 from modules.shared_instance import config
 
-
 FOLDER_CONFIG = {
     'ckpt_dir': "Checkpoint folder",
     'unet_dir': "UNET folder",
@@ -17,6 +16,10 @@ FOLDER_CONFIG = {
     'phtmkr_dir': "PhotoMaker folder",
     'upscl_dir': "Upscaler folder",
     'cnnet_dir': "ControlNet folder",
+    'ad_dir': "ADetailer folder",
+    'ipadapter_dir': "IP-Adapter folder",
+    'pulid_dir': "PuLID folder",
+    'animatediff_dir': "AnimateDiff folder",
     'txt2img_dir': "txt2img outputs folder",
     'img2img_dir': "img2img outputs folder",
     'imgedit_dir': "imgedit outputs folder",

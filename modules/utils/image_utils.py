@@ -1,9 +1,7 @@
 """sd.cpp-webui - Utilities for image processing"""
 
-from PIL import Image
-
 import gradio as gr
-
+from PIL import Image
 
 SIZE_MIN = 64
 SIZE_MAX = 4096
@@ -42,7 +40,7 @@ def switch_sizes_and_ratio(height, width, ratio):
 
 def _snap_size(value):
     """Snaps a value to the size step and clamps it to the slider bounds."""
-    snapped = int(round(value / SIZE_STEP)) * SIZE_STEP
+    snapped = round(value / SIZE_STEP) * SIZE_STEP
     return max(SIZE_MIN, min(SIZE_MAX, snapped))
 
 

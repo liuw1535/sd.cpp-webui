@@ -1,11 +1,10 @@
 """sd.cpp-webui - core - Server status monitor module"""
 
+import gradio as gr
 import httpx
 
-import gradio as gr
-
+import modules.utils.streaming_queue as queue_manager
 from modules.shared_instance import server_state
-import modules.utils.queue as queue_manager
 
 
 def get_server_status():
@@ -21,10 +20,14 @@ def get_active_model_name(ip, port):
     """
     Gets the currently active model's name.
     """
+    try:
+        port = int(float(port))
+    except (TypeError, ValueError):
+        return "Offline"
     base_url = f"http://{ip}:{port}"
 
     try:
-        resp = httpx.get(f"{base_url}/sdapi/v1/sd-models", timeout=1.0)
+        resp = httpx.get(f"{base_url}/sdapi/v1/sd-models", timeout=0.5)
         if resp.status_code == 200:
             data = resp.json()
             if isinstance(data, list) and len(data) > 0:
@@ -32,14 +35,14 @@ def get_active_model_name(ip, port):
                 if name and name.strip():
                     return name
 
-        resp_opt = httpx.get(f"{base_url}/sdapi/v1/options", timeout=1.0)
+        resp_opt = httpx.get(f"{base_url}/sdapi/v1/options", timeout=0.5)
         if resp_opt.status_code == 200:
             opt_data = resp_opt.json()
             checkpoint = opt_data.get("sd_model_checkpoint")
             if checkpoint and checkpoint.strip():
                 return checkpoint
 
-        resp_v1 = httpx.get(f"{base_url}/v1/models", timeout=1.0)
+        resp_v1 = httpx.get(f"{base_url}/v1/models", timeout=0.5)
         if resp_v1.status_code == 200:
             v1_data = resp_v1.json()
             if "data" in v1_data and len(v1_data["data"]) > 0:
@@ -65,8 +68,13 @@ def server_status_monitor_wrapper(ip, port):
     server_state.port = port
 
     if not server_state.running:
+        exit_code = getattr(server_state, 'last_exit_code', None)
+        if exit_code is None or exit_code == 0:
+            status_msg = "Stopped (No Model Loaded)"
+        else:
+            status_msg = f"Crashed (exit code {exit_code})"
         return (
-            "Stopped (No Model Loaded)",
+            status_msg,
             gr.update(interactive=False),
             gr.update(visible=False),
             gr.update(visible=False)
@@ -75,10 +83,10 @@ def server_status_monitor_wrapper(ip, port):
     is_loading_model = model_name in ["Loading weights...", "Checking status..."]
     is_offline = model_name == "Offline"
 
-    job = queue_manager.get_status()
     latest = server_state.latest_update
 
-    is_active = job.get("is_running", False)
+    # The streaming queue runs the generations
+    is_active = queue_manager.is_running()
 
     if is_active:
         val = latest.get("percent", 0)
@@ -105,7 +113,9 @@ def server_status_monitor_wrapper(ip, port):
         server_state.latest_update = {}
 
     if is_offline:
-        combined_status = "Server unreachable (starting or crashed)"
+        # Reached only while server_state.running is True (checked above).
+        # The subprocess is alive; the HTTP port simply hasn't been bound yet.
+        combined_status = "Starting (waiting for server...)"
         btn_interactive = False
     elif is_loading_model or model_name == "None":
         combined_status = "Loading (Model initializing...)"

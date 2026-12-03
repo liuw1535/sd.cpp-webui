@@ -32,7 +32,7 @@ def load_preview_image(path):
     if not path or not os.path.exists(path):
         return None
 
-    enable_encryption = config.get('enable_encryption', False)
+    enable_encryption = config.get('def_enable_encryption', True)
 
     try:
         if _is_plain_image_file(path):
@@ -43,7 +43,7 @@ def load_preview_image(path):
         if not enable_encryption:
             return None
 
-        password = config.get('encryption_password', '123')
+        password = config.get('def_encryption_password', '123')
         return ImageEncryption(password).decrypt_image_file(path)
     except (OSError, ValueError, UnidentifiedImageError) as exc:
         print(f"Failed to load preview image {path}: {exc}")
@@ -61,12 +61,12 @@ def decrypt_and_display(image_paths, request=None):
     Returns:
         解密后的 HTTP 图片链接、普通图片路径或列表
     """
-    enable_encryption = config.get('enable_encryption', False)
+    enable_encryption = config.get('def_enable_encryption', True)
     
     if not enable_encryption:
         return image_paths
     
-    password = config.get('encryption_password', '123')
+    password = config.get('def_encryption_password', '123')
     encryptor = ImageEncryption(password)
     
     is_single = isinstance(image_paths, str)

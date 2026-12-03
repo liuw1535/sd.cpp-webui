@@ -40,8 +40,8 @@ def exe_name_mock(mocker):
 
 
 def test_api_runners_sequential_output_paths(app_root):
-    from modules.shared_instance import config
     from modules.core.server import sdcpp_server
+    from modules.shared_instance import config
 
     dir_paths = {}
     for name in ("txt2img", "img2img", "imgedit"):
@@ -94,14 +94,14 @@ def test_api_runners_sequential_output_paths(app_root):
 
 
 def test_server_startup_command(app_root):
-    from modules.shared_instance import config, SD_CLI, SD_SERVER
     from modules.core.server.manager import ServerRunner
+    from modules.shared_instance import SD_CLI, SD_SERVER, config
 
     exe_dir = os.path.dirname(os.path.abspath(SD_CLI))
 
     params = {
-        'ip': '127.0.0.1',
-        'port': 1234,
+        'in_ip': '127.0.0.1',
+        'in_port': 1234,
         'in_diffusion_mode': 0,
         'f_ckpt_model': os.path.join(exe_dir, 'models', 'ckpt.gguf'),
         'f_ckpt_vae': os.path.join(exe_dir, 'models', 'vae.gguf'),
@@ -115,10 +115,14 @@ def test_server_startup_command(app_root):
         'f_phtmkr': os.path.join(exe_dir, 'models', 'pm.gguf'),
         'in_phtmkr_id': os.path.join(exe_dir, 'models', 'pm_id'),
         'in_phtmkr_emb': os.path.join(exe_dir, 'models', 'pm_emb.bin'),
+        'in_phtmkr_strength': 30,
         'in_upscl_bool': True,
         'f_upscl': os.path.join(exe_dir, 'models', 'up.gguf'),
-        'in_cnnet_bool': True,
+        'in_cnnet_bool': False,
         'f_cnnet': os.path.join(exe_dir, 'models', 'cn.gguf'),
+        'in_vae_tiling': True,
+        'in_disable_img_metadata': True,
+        'in_max_vram_bool': True,
         'in_max_vram_table': [['*', '8']],
         'in_backend_table': [['*', 'vulkan0']],
         'in_params_backend_table': [['*', 'vulkan0']],
@@ -149,12 +153,12 @@ def test_server_startup_command(app_root):
 
     # Components
     assert flags['-t'] == '8'
-    assert flags['--cache-mode'] == 'easycache'
     assert flags['--taesd'] == 'models/taesd.safetensors'
     assert flags['--photo-maker'] == 'models/pm.gguf'
     assert flags['--pm-id-images-dir'] == 'models/pm_id'
     assert flags['--pm-id-embed-path'] == 'models/pm_emb.bin'
-    assert flags['--upscale-model'] == 'models/up.gguf'
+    assert flags['--pm-style-strength'] == '30'
+    # Loaded when selected, the checkbox only enables the control image
     assert flags['--control-net'] == 'models/cn.gguf'
     assert flags['--prediction'] == 'epsilon'
 
@@ -176,14 +180,18 @@ def test_server_startup_command(app_root):
     assert flags['--rpc-servers'] == '127.0.0.1:5000'
     assert flags['--conditioning-cache-size'] == '16'
     assert flags['--log-level'] == 'debug'
-    assert flags['--compression-quality'] == '95'
     assert '--auto-fit' not in flags
+
+    # Set per request through the API
+    for flag in ('--cache-mode', '--upscale-model', '--vae-tiling',
+                 '--disable-image-metadata', '--compression-quality'):
+        assert flag not in flags
 
 
 def test_server_startup_command_defaults_omitted(app_root):
     from modules.core.server.manager import ServerRunner
 
-    runner = ServerRunner({'ip': '127.0.0.1', 'port': 1234})
+    runner = ServerRunner({'in_ip': '127.0.0.1', 'in_port': 1234})
     runner.build_command()
     flags = _flags(runner.command)
 
@@ -209,10 +217,21 @@ def test_server_startup_command_empty_log_level_omitted(app_root, log_level):
     from modules.core.server.manager import ServerRunner
 
     runner = ServerRunner({
-        'ip': '127.0.0.1',
-        'port': 1234,
+        'in_ip': '127.0.0.1',
+        'in_port': 1234,
         'in_log_level': log_level,
     })
     runner.build_command()
     flags = _flags(runner.command)
     assert '--log-level' not in flags
+
+
+def test_server_startup_uses_tab_address(app_root):
+    """The IP/port fields are used, a Gradio float port included."""
+    from modules.core.server.manager import ServerRunner
+
+    runner = ServerRunner({'in_ip': '0.0.0.0', 'in_port': 7861.0})
+    runner.build_command()
+    flags = _flags(runner.command)
+    assert flags['--listen-ip'] == '0.0.0.0'
+    assert flags['--listen-port'] == '7861'

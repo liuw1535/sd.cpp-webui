@@ -1,9 +1,9 @@
 """sd.cpp-webui - utils - file utils module"""
 
-import os
 import json
+import os
 import shutil
-from typing import Any, Dict
+from typing import Any
 
 
 def get_path(directory, filename):
@@ -11,19 +11,19 @@ def get_path(directory, filename):
     return os.path.join(directory, filename) if filename else None
 
 
-def load_json(file_path: str) -> Dict[str, Any]:
+def load_json(file_path: str) -> dict[str, Any]:
     """Safely loads a JSON file."""
     if not os.path.isfile(file_path):
         return {}
     try:
-        with open(file_path, 'r', encoding='utf-8') as f:
+        with open(file_path, encoding='utf-8') as f:
             return json.load(f)
     except (json.JSONDecodeError, OSError) as e:
         print(f"Error loading {file_path}: {e}. Using empty dictionary.")
         return {}
 
 
-def save_json(file_path: str, data: Dict[str, Any]):
+def save_json(file_path: str, data: dict[str, Any]):
     """Saves data to a JSON file."""
     try:
         with open(file_path, 'w', encoding='utf-8') as f:

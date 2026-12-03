@@ -1,10 +1,34 @@
+# --- Help Function ---
+function Show-Help {
+    param([int]$ExitCode = 0)
+    Write-Host @"
+
+Usage: .\sdcpp_webui_windows.ps1 [options]
+
+Options:
+    -h, --help                                   Show this help message
+    -Server, --server                            Enable stable-diffusion.cpp's server mode
+    -Listen, --listen                            Share sd.cpp-webui on your local network
+    -Share, --share                              Share sd.cpp-webui online with a link
+    -Autostart, --autostart                      Open the UI automatically
+    -Credentials, --credentials                  Enable password protection using credentials.json.
+                                                 Expected format: {"username1": "password1", "username2": "password2"}
+    -Allow-Insecure-Dir, --allow-insecure-dir    Allows the usage of external or linked directories based on config.json
+    -Extensions, --extensions                    Enable extensions (asks before installing their requirements)
+
+"@
+    exit $ExitCode
+}
+
 $parsedArgs = @{
     Help = $false
     Server = $false
     Listen = $false
+    Share = $false
     Autostart = $false
     Credentials = $false
     AllowInsecureDir = $false
+    Extensions = $false
 }
 
 foreach ($arg in $args) {
@@ -14,15 +38,19 @@ foreach ($arg in $args) {
         '^-Server$'             { $parsedArgs.Server = $true}
         '^--listen$'            { $parsedArgs.Listen = $true }
         '^-Listen$'             { $parsedArgs.Listen = $true }
+        '^--share$'             { $parsedArgs.Share = $true }
+        '^-Share$'              { $parsedArgs.Share = $true }
         '^--autostart$'         { $parsedArgs.Autostart = $true }
         '^-Autostart$'          { $parsedArgs.Autostart = $true }
         '^--credentials$'       { $parsedArgs.Credentials = $true }
         '^-Credentials$'        { $parsedArgs.Credentials = $true }
         '^--allow-insecure-dir$'{ $parsedArgs.AllowInsecureDir = $true }
         '^-Allow-Insecure-Dir$' { $parsedArgs.AllowInsecureDir = $true }
+        '^--extensions$'        { $parsedArgs.Extensions = $true }
+        '^-Extensions$'         { $parsedArgs.Extensions = $true }
         default {
             Write-Host "Error: Unknown command parameter: $arg" -ForegroundColor Red
-            Show-Help
+            Show-Help 1
         }
     }
 }
@@ -31,34 +59,17 @@ foreach ($arg in $args) {
 $Help = $parsedArgs.Help
 $Server = $parsedArgs.Server
 $Listen = $parsedArgs.Listen
+$Share = $parsedArgs.Share
 $Autostart = $parsedArgs.Autostart
 $Credentials = $parsedArgs.Credentials
 $AllowInsecureDir = $parsedArgs.AllowInsecureDir
+$Extensions = $parsedArgs.Extensions
 
 $ErrorActionPreference = 'Stop'
 
 # --- Script Directory ---
 $ScriptDir = $PSScriptRoot
 Set-Location $ScriptDir
-
-# --- Help Function ---
-function Show-Help {
-    Write-Host @"
-
-Usage: .\sdcpp_webui.ps1 [options]
-
-Options:
-    -h, --help                                   Show this help message
-    -Server, --server                            Enable stable-diffusion.cpp's server mode
-    -Listen, --listen                            Share sd.cpp-webui on your local network
-    -Autostart, --autostart                      Open the UI automatically
-    -Credentials, --credentials                  Enable password protection using credentials.json.
-                                                 Expected format: {"username1": "password1", "username2": "password2"}
-    -Allow-Insecure-Dir, --allow-insecure-dir    Allows the usage of external or linked directories based on config.json
-
-"@
-    exit 0
-}
 
 if ($Help) {
     Show-Help
@@ -74,40 +85,62 @@ if ($Server) {
 }
 
 # --- sd.exe Check ---
-if (-not (Test-Path -Path ".\sd-cli.exe") -and -not (Get-Command sd-cli -ErrorAction SilentlyContinue) -and `
-    -not (Test-Path -Path ".\sd.exe") -and -not (Get-Command sd -ErrorAction SilentlyContinue)) {
-    Write-Host "Error: Neither 'sd-cli.exe' nor 'sd.exe' executables were found." -ForegroundColor Red
-    Write-Host "Please place the 'sd-cli.exe' or 'sd.exe' executables in this folder." -ForegroundColor Red
-    exit 1
+if (-not $Server) {
+    if (-not (Test-Path -Path ".\sd-cli.exe") -and -not (Get-Command sd-cli -ErrorAction SilentlyContinue) -and `
+        -not (Test-Path -Path ".\sd.exe") -and -not (Get-Command sd -ErrorAction SilentlyContinue)) {
+        Write-Host "Error: Neither 'sd-cli.exe' nor 'sd.exe' executables were found." -ForegroundColor Red
+        Write-Host "Please place the 'sd-cli.exe' or 'sd.exe' executables in this folder." -ForegroundColor Red
+        exit 1
+    }
 }
 
-# --- Python Virtual Environment ---
-if (-not (Test-Path -Path ".\venv" -PathType Container)) {
-    Write-Host "Creating Python virtual environment..."
-    python -m venv venv
+# --- uv Setup ---
+# One-time migration of the legacy environment name
+if ((Test-Path -Path ".\venv") -and (-not (Test-Path -Path ".\.venv"))) {
+    Move-Item -Path ".\venv" -Destination ".\.venv"
 }
 
-Write-Host "Activating virtual environment..."
-. ".\venv\Scripts\Activate.ps1"
-
-# --- Requirements Check ---
-$requiredPackages = Get-Content -Path ".\requirements.txt"
-if (pip freeze | Select-String -Pattern $requiredPackages -SimpleMatch -Quiet) {
-    Write-Host "Requirements are satisfied."
+# Prefer a system uv; otherwise install uv into the project's .venv
+if (Get-Command uv -ErrorAction SilentlyContinue) {
+    $UV = "uv"
+}
+elseif (Test-Path -Path ".\.venv\Scripts\uv.exe") {
+    $UV = ".\.venv\Scripts\uv.exe"
 }
 else {
-    Write-Host "Installing requirements..."
-    python -m pip install -r .\requirements.txt --upgrade pip
-    Write-Host "Requirements installed."
+    Write-Host "uv was not found: creating .venv and installing uv in it..."
+    python -m venv .\.venv
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "Error: failed to create the virtual environment." -ForegroundColor Red
+        exit 1
+    }
+    & ".\.venv\Scripts\python.exe" -m pip install --disable-pip-version-check "uv==0.13.10"
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "Error: failed to install uv." -ForegroundColor Red
+        exit 1
+    }
+    $UV = ".\.venv\Scripts\uv.exe"
+}
+
+# Sync the dependencies from uv.lock; a no-op when they are already
+# installed. --inexact keeps extension-installed packages, --no-dev
+# skips the dev group, --locked refuses to rewrite the lockfile.
+Write-Host "Syncing dependencies..."
+& $UV sync --inexact --no-dev --locked
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "Error: failed to sync the dependencies." -ForegroundColor Red
+    exit 1
 }
 
 # --- Build Python Argument List ---
 $pythonArgs = @()
 if ($Server) { $pythonArgs += "--server" }
 if ($Listen) { $pythonArgs += "--listen" }
+if ($Share) { $pythonArgs += "--share" }
 if ($Autostart) { $pythonArgs += "--autostart" }
 if ($Credentials) { $pythonArgs += "--credentials" }
 if ($AllowInsecureDir) { $pythonArgs += "--allow-insecure-dir" }
+if ($Extensions) { $pythonArgs += "--extensions" }
 
 if ($pythonArgs.Count -eq 0) {
     Write-Host "Starting the WebUI...`n"
@@ -115,4 +148,4 @@ if ($pythonArgs.Count -eq 0) {
 else {
     Write-Host "Starting the WebUI with arguments: $($pythonArgs -join ' ')`n"
 }
-python .\sdcpp_webui.py $pythonArgs
+& ".\.venv\Scripts\python.exe" .\main.py $pythonArgs

@@ -5,43 +5,43 @@ from functools import partial
 import gradio as gr
 
 from modules.core.cli.sdcpp_cli import any2video
-from modules.utils.ui_events import (
-    get_ordered_inputs, bind_generation_pipeline,
-    update_interactivity, refresh_all_options
-)
-from modules.shared_instance import (
-    config, subprocess_manager
-)
-from modules.ui.models import create_video_model_sel_ui
-from modules.ui.loras import (
-    create_lora_sel_ui, bind_lora_events
-)
-from modules.ui.prompts import create_prompts_ui
-from modules.ui.model_presets import (
-    create_model_presets_ui, bind_model_presets_events
-)
-from modules.ui.generation_settings import (
-    create_quant_ui, create_generation_settings_ui,
-    create_bottom_generation_settings_ui
-)
-from modules.ui.high_noise_generation_settings import (
-    create_high_noise_generation_settings_ui
-)
-from modules.ui.upscale import create_upscl_ui
-from modules.ui.controlnet import create_cnnet_ui
-from modules.ui.img_preprocess import create_img_preprocess_ui
-from modules.ui.slg import create_slg_ui
-from modules.ui.model_args import create_model_args_ui
-from modules.ui.eta import create_eta_ui
-from modules.ui.taesd import create_taesd_ui
-from modules.ui.vae_tiling import create_vae_tiling_ui
+from modules.extensions.ui import create_extensions_ui
+from modules.shared_instance import config, subprocess_manager
 from modules.ui.cache import create_cache_ui
-from modules.ui.extra import create_extras_ui
-from modules.ui.output import create_output_ui
-from modules.ui.preview import create_preview_ui
-from modules.ui.performance import create_performance_ui
+from modules.ui.controlnet import create_cnnet_ui
 from modules.ui.deprecated import create_deprecated_ui
 from modules.ui.environment import create_env_ui
+from modules.ui.eta import create_eta_ui
+from modules.ui.extra import create_extras_ui
+from modules.ui.generation_area import create_generation_area
+from modules.ui.generation_settings import (
+    create_bottom_generation_settings_ui,
+    create_generation_settings_ui,
+    create_quant_ui,
+)
+from modules.ui.high_noise_generation_settings import (
+    create_high_noise_generation_settings_ui,
+)
+from modules.ui.img_preprocess import create_img_preprocess_ui
+from modules.ui.loras import bind_lora_events, create_lora_sel_ui
+from modules.ui.model_args import create_model_args_ui
+from modules.ui.model_presets import bind_model_presets_events, create_model_presets_ui
+from modules.ui.models import create_video_model_sel_ui
+from modules.ui.output import create_output_ui
+from modules.ui.performance import create_performance_ui
+from modules.ui.preview import create_preview_ui
+from modules.ui.prompts import create_prompts_ui
+from modules.ui.slg import create_slg_ui
+from modules.ui.taesd import create_taesd_ui
+from modules.ui.upscale import create_upscl_ui
+from modules.ui.vae_tiling import create_vae_tiling_ui
+from modules.utils.ui_events import (
+    bind_generation_pipeline,
+    get_ordered_inputs,
+    refresh_all_options,
+    update_interactivity,
+)
+
 # from modules.ui.experimental import create_experimental_ui
 
 
@@ -235,9 +235,12 @@ with gr.Blocks() as any2video_block:
             # experimental_ui = create_experimental_ui()
             # inputs_map.update(experimental_ui)
 
+            # Sections added by extensions
+            inputs_map.update(create_extensions_ui('any2video'))
+
             with gr.Row():
-                refresh_opt = gr.Button(
-                    value="Refresh sd options"
+                refresh_choices = gr.Button(
+                    value="Refresh sd choices"
                 )
 
         # Output
@@ -250,6 +253,23 @@ with gr.Blocks() as any2video_block:
                         sources="upload", type="filepath"
                     )
                     inputs_map['in_img_inp'] = img_inp_any2video
+            with gr.Row():
+                with gr.Accordion(
+                    label="Speech to Video (S2V)", open=False
+                ):
+                    gr.Markdown(
+                        "Wan2.2 S2V: the portrait goes in Image to Video "
+                        "and needs the audio_encoder model and the "
+                        "wan_2.1 VAE. Runs at 16 FPS, pick about "
+                        "16 frames per second of audio (up to 81)."
+                    )
+                    s2v_audio = gr.Audio(
+                        label="Driving audio",
+                        sources=["upload"],
+                        type="filepath",
+                        format="wav"
+                    )
+                    inputs_map['in_s2v_audio'] = s2v_audio
             with gr.Row():
                 with gr.Accordion(
                     label="First-Last Frame Video", open=False
@@ -273,60 +293,8 @@ with gr.Blocks() as any2video_block:
                         placeholder="Path to folder containing extracted frames (e.g., ./post+depth)"
                     )
                     inputs_map['in_control_video_dir'] = control_video_dir
-            with gr.Group():
-                with gr.Row():
-                    gen_btn = gr.Button(
-                        value="Generate", size="lg",
-                        variant="primary"
-                    )
-                    kill_btn = gr.Button(
-                        value="Stop", size="lg",
-                        variant="stop"
-                    )
-                with gr.Row():
-                    queue_tracker = gr.Textbox(
-                        show_label=False,
-                        visible=False
-                    )
-                with gr.Row():
-                    progress_slider = gr.Slider(
-                        minimum=0,
-                        maximum=100,
-                        value=0,
-                        interactive=False,
-                        visible=False,
-                        label="Progress"
-                    )
-                with gr.Row():
-                    progress_textbox = gr.Textbox(
-                        label="Status:",
-                        visible=False,
-                        interactive=False
-                    )
-                with gr.Row():
-                    video_final = gr.Gallery(
-                        label="Generated videos",
-                        show_label=False,
-                        columns=[3],
-                        rows=[1],
-                        object_fit="contain",
-                        height="auto"
-                    )
-                with gr.Row():
-                    stats = gr.Textbox(
-                        label="Statistics:",
-                        show_label=True,
-                        value="",
-                        interactive=False
-                    )
-                with gr.Row():
-                    command = gr.Textbox(
-                        label="stable-diffusion.cpp command:",
-                        show_label=True,
-                        value="",
-                        interactive=False,
-                        buttons=['copy'],
-                    )
+            (gen_btn, kill_btn, queue_tracker, progress_bar, video_final,
+             stats, command) = create_generation_area(video=True)
 
     ordered_keys, ordered_components = get_ordered_inputs(inputs_map)
 
@@ -339,14 +307,10 @@ with gr.Blocks() as any2video_block:
         preset_flag=is_loading_preset
     )
 
-    timer = gr.Timer(value=0.1, active=False)
-
     ui_outputs = {
         'gen_btn': gen_btn,
-        'timer': timer,
         'command': command,
-        'progress_slider': progress_slider,
-        'progress_textbox': progress_textbox,
+        'progress_bar': progress_bar,
         'stats': stats,
         'img_final': video_final,
         'queue_tracker': queue_tracker
@@ -363,7 +327,7 @@ with gr.Blocks() as any2video_block:
     )
 
     # Interactive Bindings
-    refresh_opt.click(
+    refresh_choices.click(
         refresh_all_options,
         inputs=[],
         outputs=[

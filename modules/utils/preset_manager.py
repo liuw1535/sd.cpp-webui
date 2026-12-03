@@ -1,7 +1,7 @@
 """sd.cpp-webui - utils - preset management module"""
 
 import os
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from .file_utils import load_json, save_json
 
@@ -13,7 +13,8 @@ class PresetManager:
     """Handles loading, saving and managing user-defined generation presets."""
 
     def __init__(
-            self, user_preset_path: str = None, default_preset_path: str = None
+        self, user_preset_path: str | None = None,
+        default_preset_path: str | None = None
     ):
         self.user_presets_path = os.getenv(
             'SD_WEBUI_PRESETS_PATH', user_preset_path or USER_PRESETS_PATH
@@ -40,10 +41,10 @@ class PresetManager:
         """Saves only the user presets dictionary to disk."""
         save_json(self.user_presets_path, self.user_presets)
 
-    def get_presets(self) -> List[str]:
+    def get_presets(self) -> list[str]:
         """Returns a sorted list of all preset names (defaults + user)."""
         all_keys = set(self.default_presets.keys()).union(set(self.user_presets.keys()))
-        return sorted(list(all_keys))
+        return sorted(all_keys)
 
     def add_preset(self, name: str, **kwargs):
         if not name:
@@ -70,7 +71,7 @@ class PresetManager:
             del self.user_presets[name]
             self.save_presets()
 
-    def get_preset(self, name: str) -> Optional[Dict[str, Any]]:
+    def get_preset(self, name: str) -> dict[str, Any] | None:
         """Retrieves a preset, checking defaults first, then user presets."""
         if name in self.default_presets:
             return self.default_presets.get(name)

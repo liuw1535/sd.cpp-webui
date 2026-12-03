@@ -4,14 +4,10 @@ import os
 
 import gradio as gr
 
+from modules.loader import SUPPORTED_EXTENSIONS, get_loras, get_models, reload_models
 from modules.shared_instance import config
-from modules.loader import (
-    get_models, reload_models,
-    get_loras, SUPPORTED_EXTENSIONS
-)
-from modules.utils.ui_state import (
-    get_session_value, update_session_cache
-)
+from modules.utils.ui_state import get_session_value, update_session_cache
+
 from .constants import RELOAD_SYMBOL
 
 
@@ -41,7 +37,7 @@ def _get_initial_diffusion_mode():
 
 
 def create_model_widget(
-    label, dir_key, option_key, **kwargs
+    label, dir_key, config_key, **kwargs
 ):
     """
     Universal widget with auto-save to session cache.
@@ -52,7 +48,7 @@ def create_model_widget(
         folder_name = os.path.basename(os.path.normpath(full_path))
         kwargs['info'] = f"{folder_name} folder"
 
-    current_value = get_session_value(option_key)
+    current_value = get_session_value(config_key)
 
     # Tokenizers are JSON files, not the usual weight formats.
     extensions = (".json",) if dir_key == 'tokenizer_dir' else SUPPORTED_EXTENSIONS
@@ -76,9 +72,9 @@ def create_model_widget(
                 **kwargs
             )
 
-            if option_key:
+            if config_key:
                 dropdown.input(
-                    fn=lambda x: update_session_cache(option_key, x),
+                    fn=lambda x: update_session_cache(config_key, x),
                     inputs=[dropdown],
                     outputs=[]
                 )
@@ -109,9 +105,9 @@ def create_model_widget(
                 dropdown,
                 scale=1
             )
-            if option_key:
+            if config_key:
                 clear_btn.click(
-                    fn=lambda: update_session_cache(option_key, None),
+                    fn=lambda: update_session_cache(config_key, None),
                     inputs=[],
                     outputs=[]
                 )
@@ -128,13 +124,13 @@ def create_ckpt_model_sel_ui():
             ckpt_model = create_model_widget(
                 label="Checkpoint Model",
                 dir_key='ckpt_dir',
-                option_key='def_ckpt',
+                config_key='def_ckpt',
             )
         with gr.Column():
             ckpt_vae = create_model_widget(
                 label="Checkpoint VAE",
                 dir_key='vae_dir',
-                option_key='def_ckpt_vae',
+                config_key='def_ckpt_vae',
             )
 
     return {
@@ -152,56 +148,56 @@ def create_unet_model_sel_ui():
             unet_model = create_model_widget(
                 label="UNET Model",
                 dir_key='unet_dir',
-                option_key='def_unet',
+                config_key='def_unet',
             )
         with gr.Column():
             unet_vae = create_model_widget(
                 label="UNET VAE",
                 dir_key='vae_dir',
-                option_key='def_unet_vae',
+                config_key='def_unet_vae',
             )
     with gr.Row():
         uncond_unet_model = create_model_widget(
             label="Unconditional UNET Model",
             dir_key='unet_dir',
-            option_key='def_uncond_unet',
+            config_key='def_uncond_unet',
         )
     with gr.Row():
         with gr.Column():
             clip_g = create_model_widget(
                 label="clip_g",
                 dir_key='txt_enc_dir',
-                option_key='def_clip_g',
+                config_key='def_clip_g',
             )
         with gr.Column():
             clip_l = create_model_widget(
                 label="clip_l",
                 dir_key='txt_enc_dir',
-                option_key='def_clip_l',
+                config_key='def_clip_l',
             )
         with gr.Column():
             t5xxl = create_model_widget(
                 label="t5xxl",
                 dir_key='txt_enc_dir',
-                option_key='def_t5xxl',
+                config_key='def_t5xxl',
             )
         with gr.Column():
             llm = create_model_widget(
                 label="llm",
                 dir_key='txt_enc_dir',
-                option_key='def_llm',
+                config_key='def_llm',
             )
         with gr.Column():
             llm_vision = create_model_widget(
                 label="llm_vision",
                 dir_key='txt_enc_dir',
-                option_key='def_llm_vision',
+                config_key='def_llm_vision',
             )
     with gr.Row():
         tokenizer = create_model_widget(
             label="tokenizer",
             dir_key='tokenizer_dir',
-            option_key='def_tokenizer',
+            config_key='def_tokenizer',
         )
 
     return {
@@ -253,44 +249,44 @@ def create_img_model_sel_ui():
 def create_imgedit_model_sel_ui():
     """Create the image edit selection UI"""
     with gr.Row():
-        gr.Markdown("Supports: FLUX.1-Kontext-dev, Qwen Image Edit, Qwen Image Edit 2509")
+        gr.Markdown("Supports: FLUX.1-Kontext-dev, Qwen Image Edit, Qwen Image Edit 2509, Qwen Image Layered")
     with gr.Row():
         with gr.Column():
             unet_model = create_model_widget(
                 label="UNET Model",
                 dir_key='unet_dir',
-                option_key='def_unet',
+                config_key='def_unet',
             )
         with gr.Column():
             unet_vae = create_model_widget(
                 label="UNET VAE",
                 dir_key='vae_dir',
-                option_key='def_unet_vae',
+                config_key='def_unet_vae',
             )
     with gr.Row():
         with gr.Column():
             clip_l = create_model_widget(
                 label="clip_l",
                 dir_key='txt_enc_dir',
-                option_key='def_clip_l',
+                config_key='def_clip_l',
             )
         with gr.Column():
             t5xxl = create_model_widget(
                 label="t5xxl",
                 dir_key='txt_enc_dir',
-                option_key='def_t5xxl',
+                config_key='def_t5xxl',
             )
         with gr.Column():
             llm = create_model_widget(
                 label="llm",
                 dir_key='txt_enc_dir',
-                option_key='def_llm',
+                config_key='def_llm',
             )
         with gr.Column():
             llm_vision = create_model_widget(
                 label="llm_vision",
                 dir_key='txt_enc_dir',
-                option_key='def_llm_vision',
+                config_key='def_llm_vision',
             )
 
     return {
@@ -303,8 +299,8 @@ def create_imgedit_model_sel_ui():
     }
 
 
-def create_video_model_sel_ui():
-    """Create the video model selection UI"""
+def create_video_unet_model_sel_ui():
+    """Create the video UNET model selection UI"""
     with gr.Row():
         gr.Markdown("Supports: LTX-2.3, Wan2.1, Wan2.2")
     with gr.Row():
@@ -312,46 +308,52 @@ def create_video_model_sel_ui():
             unet_model = create_model_widget(
                 label="UNET Model",
                 dir_key='unet_dir',
-                option_key='def_unet',
+                config_key='def_unet',
             )
         with gr.Column():
             unet_vae = create_model_widget(
                 label="UNET VAE",
                 dir_key='vae_dir',
-                option_key='def_unet_vae',
+                config_key='def_unet_vae',
             )
         with gr.Column():
             audio_vae = create_model_widget(
                 label="Audio VAE",
                 dir_key='vae_dir',
-                option_key='def_audio_vae',
+                config_key='def_audio_vae',
             )
     with gr.Row():
         with gr.Column():
             clip_vision_h = create_model_widget(
                 label="clip_vision_h",
                 dir_key='txt_enc_dir',
-                option_key='def_clip_vision_h',
+                config_key='def_clip_vision_h',
             )
         with gr.Column():
             umt5_xxl = create_model_widget(
                 label="umt5_xxl",
                 dir_key='txt_enc_dir',
-                option_key='def_umt5_xxl',
+                config_key='def_umt5_xxl',
+            )
+        with gr.Column():
+            audio_encoder = create_model_widget(
+                label="audio_encoder",
+                dir_key='txt_enc_dir',
+                config_key='def_audio_encoder',
             )
     with gr.Row():
         with gr.Column():
             llm = create_model_widget(
                 label="llm",
                 dir_key='txt_enc_dir',
-                option_key='def_llm',
+                config_key='def_llm',
 
             )
         with gr.Column():
             emb_connect = create_model_widget(
                 label="Embedding Connectors",
                 dir_key='txt_enc_dir',
-                option_key='def_emb_connect',
+                config_key='def_emb_connect',
             )
     with gr.Row():
         with gr.Accordion(
@@ -360,7 +362,7 @@ def create_video_model_sel_ui():
             high_noise_model = create_model_widget(
                 label="high_noise_model",
                 dir_key='unet_dir',
-                option_key=None,
+                config_key=None,
             )
 
     return {
@@ -369,7 +371,67 @@ def create_video_model_sel_ui():
         'in_audio_vae': audio_vae,
         'in_clip_vision_h': clip_vision_h,
         'in_umt5_xxl': umt5_xxl,
+        'in_audio_encoder': audio_encoder,
         'in_llm': llm,
         'in_emb_connect': emb_connect,
         'in_high_noise_model': high_noise_model
     }
+
+
+def create_animatediff_model_sel_ui():
+    """Create the AnimateDiff model selection UI"""
+    with gr.Row():
+        gr.Markdown("Supports: AnimateDiff (SD 1.5 motion modules). "
+                    "Trained with 16 frames, euler, discrete and CFG 8")
+    with gr.Row():
+        with gr.Column():
+            animatediff_ckpt = create_model_widget(
+                label="SD 1.5 Checkpoint",
+                dir_key='ckpt_dir',
+                config_key=None,
+            )
+        with gr.Column():
+            animatediff_vae = create_model_widget(
+                label="Checkpoint VAE",
+                dir_key='vae_dir',
+                config_key=None,
+            )
+    with gr.Row():
+        motion_module = create_model_widget(
+            label="Motion Module",
+            dir_key='animatediff_dir',
+            config_key=None,
+        )
+
+    return {
+        'in_animatediff_ckpt': animatediff_ckpt,
+        'in_animatediff_vae': animatediff_vae,
+        'in_motion_module': motion_module
+    }
+
+
+def create_video_model_sel_ui():
+    """Create the video model selection UI"""
+    video_mode = gr.Number(value=0, visible=False)
+    model_inputs = {'in_video_mode': video_mode}
+
+    with gr.Tabs(selected="unet") as model_tabs:
+        with gr.Tab("UNET", id="unet") as unet_tab:
+            model_inputs.update(create_video_unet_model_sel_ui())
+
+        with gr.Tab("AnimateDiff", id="animatediff") as animatediff_tab:
+            model_inputs.update(create_animatediff_model_sel_ui())
+
+    unet_tab.select(fn=lambda: 0, inputs=[], outputs=[video_mode])
+    animatediff_tab.select(fn=lambda: 1, inputs=[], outputs=[video_mode])
+
+    # Follows the mode when a preset restores it
+    video_mode.change(
+        fn=lambda mode: gr.update(
+            selected="animatediff" if mode == 1 else "unet"
+        ),
+        inputs=[video_mode],
+        outputs=[model_tabs]
+    )
+
+    return model_inputs

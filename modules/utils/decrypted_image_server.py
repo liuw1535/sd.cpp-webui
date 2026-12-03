@@ -63,9 +63,14 @@ def get_request_base_url(request=None) -> str:
 
 
 def _token_for_path(path: str) -> str:
-    stat = os.stat(path)
-    payload = f"{path}\0{stat.st_size}\0{stat.st_mtime_ns}".encode("utf-8")
-    return hmac.new(_TOKEN_SECRET, payload, hashlib.sha256).hexdigest()
+    """
+    The token of a file. It depends on the path alone, not on its size or
+    time: a live preview is overwritten while it is shown, and a token the
+    browser already has must keep working. The route reads the bytes at
+    each request, so there is nothing stale to serve.
+    """
+    return hmac.new(_TOKEN_SECRET, path.encode("utf-8"),
+                    hashlib.sha256).hexdigest()
 
 
 def create_decrypted_image_url(path: str, base_url: str = "") -> str:
@@ -95,11 +100,11 @@ def read_decrypted_image(token: str) -> DecryptedImageResponse:
     expected_token = _token_for_path(path)
     if not hmac.compare_digest(token, expected_token):
         _TOKENS.pop(token, None)
-        raise FileNotFoundError("Expired decrypted image token.")
+        raise FileNotFoundError("Invalid decrypted image token.")
 
-    from modules.config import ConfigManager
+    from modules.shared_instance import config
 
-    password = ConfigManager().get('encryption_password', '123')
+    password = config.get('def_encryption_password', '123')
     image_bytes = ImageEncryption(password).decrypt_image_bytes(path)
     media_type = detect_image_media_type(image_bytes)
     if media_type is None:
