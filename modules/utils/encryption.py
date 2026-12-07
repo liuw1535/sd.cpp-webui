@@ -47,6 +47,7 @@ class ImageEncryption:
     def decrypt_image_file(self, encrypted_path):
         """解密图片文件并返回 PIL Image 对象"""
         import io
+
         from PIL import Image
 
         decrypted_data = self.decrypt_image_bytes(encrypted_path)

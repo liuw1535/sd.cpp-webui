@@ -4,11 +4,9 @@ import hashlib
 import hmac
 import os
 from dataclasses import dataclass
-from typing import Optional
 from urllib.parse import quote, urlparse
 
 from modules.utils.encryption import ImageEncryption
-
 
 ROUTE_PREFIX = "/sdcpp-decrypted-image"
 _TOKEN_SECRET = os.urandom(32)
@@ -22,7 +20,7 @@ class DecryptedImageResponse:
     filename: str
 
 
-def detect_image_media_type(data: bytes) -> Optional[str]:
+def detect_image_media_type(data: bytes) -> str | None:
     """Return an image media type from file magic bytes."""
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
         return "image/png"
@@ -67,10 +65,25 @@ def _token_for_path(path: str) -> str:
     The token of a file. It depends on the path alone, not on its size or
     time: a live preview is overwritten while it is shown, and a token the
     browser already has must keep working. The route reads the bytes at
-    each request, so there is nothing stale to serve.
+    each request, so there is nothing stale to serve; _version_for_path
+    makes the browser ask again when the file changed.
     """
     return hmac.new(_TOKEN_SECRET, path.encode("utf-8"),
                     hashlib.sha256).hexdigest()
+
+
+def _version_for_path(path: str) -> str:
+    """
+    A query that changes only when the file is written again. The token
+    stays the same (see _token_for_path), this is what makes a browser
+    fetch a live preview again: the route always reads the current bytes
+    at each request. Empty when the file is not there (yet).
+    """
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return ""
+    return f"?v={stat.st_mtime_ns:x}-{stat.st_size:x}"
 
 
 def create_decrypted_image_url(path: str, base_url: str = "") -> str:
@@ -80,7 +93,8 @@ def create_decrypted_image_url(path: str, base_url: str = "") -> str:
     _TOKENS[token] = abs_path
 
     filename = quote(os.path.basename(abs_path))
-    return f"{base_url}{ROUTE_PREFIX}/{token}/{filename}"
+    return (f"{base_url}{ROUTE_PREFIX}/{token}/{filename}"
+            f"{_version_for_path(abs_path)}")
 
 
 def can_decrypt_image(path: str, encryptor: ImageEncryption) -> bool:

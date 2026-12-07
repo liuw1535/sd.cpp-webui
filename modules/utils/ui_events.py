@@ -18,7 +18,7 @@ from modules.extensions.host import (
     run_pre,
     run_replace,
 )
-from modules.shared_instance import config, model_state, sd_choices
+from modules.shared_instance import model_state, sd_choices
 from modules.ui.progress import progress_update
 from modules.utils.sdcpp_utils import get_cached_devices, refresh_device_cache
 
@@ -66,13 +66,26 @@ def _showing_images(update, request):
     """
     One update of the generation pipeline, its images replaced by what
     the browser can display for this request. The state the streams share
-    keeps the paths the runners returned.
+    keeps the paths the runners returned. The images slot is a
+    gr.update(...) dict (see GenerationStream._snapshot), its value is
+    what to decrypt: an encrypted path sent as it is would reach the
+    browser as a file Gradio copies to its cache, unreadable.
     """
     slot = _VIEW_SLOTS.index('img_final')
-    shown = _decrypt_images_for_display(update[slot], request)
-    if shown is None:
+    current = update[slot]
+    if not isinstance(current, dict):
         return update
-    return (*update[:slot], shown, *update[slot + 1:])
+    paths = current.get('value')
+    if not paths:
+        return update
+    shown = _decrypt_images_for_display(paths, request)
+    if shown is None:
+        # None of these images can be shown: keep the ones on screen, an
+        # encrypted path the browser can't read would be worse.
+        current = gr.skip()
+    else:
+        current = {**current, 'value': shown}
+    return (*update[:slot], current, *update[slot + 1:])
 
 
 def get_ordered_inputs(inputs_map):

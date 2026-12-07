@@ -1,6 +1,7 @@
 """Generation stream: job updates survive a dropped browser stream."""
 
 import threading
+from types import SimpleNamespace
 
 import gradio as gr
 
@@ -181,3 +182,109 @@ def test_outputs_are_sent_only_when_changed():
     commands = [s[0] for s in snapshots if s[0] != gr.skip()]
     assert commands == [gr.update(value="cmd")]
     assert _shown(snapshots)[2]['value'] == "Total: 1.00s"
+
+
+# -- What the browser can display (encrypted images) -------------------------
+
+
+def _encrypted_png(path):
+    """A PNG at `path`, XOR encrypted like sd-cli --encrypt writes it."""
+    from PIL import Image
+
+    from modules.utils.encryption import ImageEncryption
+
+    Image.new("RGB", (8, 8), (255, 0, 0)).save(path)
+    ImageEncryption("123").encrypt_file_in_place(path)
+    return str(path)
+
+
+def _browser_request():
+    """A request as Gradio hands it to a stream, behind no proxy."""
+    return SimpleNamespace(
+        headers={"host": "localhost:7860",
+                 "referer": "http://localhost:7860/"}
+    )
+
+
+def _with_images(value, **extra):
+    """An update of the stream whose images slot holds `value`."""
+    return ("cmd", gr.skip(), gr.skip(), gr.update(value=value, **extra),
+            gr.skip())
+
+
+def test_encrypted_images_are_shown_as_urls(tmp_path):
+    """The page gets a URL to read, never the encrypted path."""
+    from modules.utils.decrypted_image_server import read_decrypted_image
+    from modules.utils.ui_events import _showing_images
+
+    path = _encrypted_png(tmp_path / "1.png")
+    shown = _showing_images(
+        _with_images([path], allow_preview=False,
+                     elem_classes=['gen-output', 'gen-busy']),
+        _browser_request()
+    )
+
+    images = shown[3]
+    url = images['value'][0]
+    assert url.startswith("http://localhost:7860/sdcpp-decrypted-image/")
+    assert path not in url
+    # the token of the URL serves the image, decrypted in memory
+    token = url.split("?")[0].split("/")[4]
+    assert read_decrypted_image(token).content.startswith(b"\x89PNG")
+    # the rest of the update is kept
+    assert images['allow_preview'] is False
+    assert images['elem_classes'] == ['gen-output', 'gen-busy']
+
+
+def test_the_stream_shows_urls_not_paths(tmp_path):
+    """Every snapshot of the stream holds what the page can display."""
+    from modules.utils.ui_events import GenerationStream, _showing_images
+
+    path = _encrypted_png(tmp_path / "1.png")
+
+    def job(params):
+        yield ("cmd", progress_update(50, 5, 10, "Speed"), gr.skip(), [path])
+        yield ("cmd", progress_update(visible=False),
+               gr.update(visible=True, value="Total: 1.00s"), [path])
+
+    gen_stream = GenerationStream(job)
+    gen_stream.enqueue({})
+    request = _browser_request()
+    images = [_showing_images(update, request)[3]
+              for update in gen_stream.stream("session")]
+
+    shown = [update['value'] for update in images if 'value' in update]
+    assert shown
+    assert all(url.startswith("http://localhost:7860/") for v in shown
+               for url in v)
+    assert shown[-1] == shown[0]      # the same file, the same URL
+
+
+def test_unreadable_images_keep_what_is_shown(tmp_path):
+    """A file that can't be decrypted is not handed to the browser."""
+    from modules.utils.ui_events import _showing_images
+
+    path = tmp_path / "1.png"
+    path.write_bytes(b"not an image at all" * 4)
+
+    shown = _showing_images(_with_images([str(path)]), _browser_request())
+
+    assert shown[3] == gr.skip()
+
+
+def test_rewritten_preview_gets_a_new_url(tmp_path):
+    """A live preview overwritten in place is fetched again, while its
+    token, what the route validates, stays the same."""
+    import os
+
+    from modules.utils.decrypted_image_server import create_decrypted_image_url
+
+    path = _encrypted_png(tmp_path / "1_preview.png")
+    first = create_decrypted_image_url(path, "http://localhost:7860")
+    # sd-cli writes the next step over the same file
+    _encrypted_png(path)
+    os.utime(path, ns=(1, 2))
+    second = create_decrypted_image_url(path, "http://localhost:7860")
+
+    assert first.split("?")[0] != second          # a new URL, fetched again
+    assert first.split("?")[0].split("/")[-2] == second.split("?")[0].split("/")[-2]

@@ -1,16 +1,17 @@
 """sd.cpp-webui - Encrypted image display utilities"""
 
 import os
+
 from PIL import Image, UnidentifiedImageError
 
-from modules.utils.encryption import ImageEncryption
+from modules.shared_instance import config
 from modules.utils.decrypted_image_server import (
     can_decrypt_image,
     create_decrypted_image_url,
     detect_image_media_type,
     get_request_base_url,
 )
-from modules.shared_instance import config
+from modules.utils.encryption import ImageEncryption
 
 
 def _is_plain_image_file(path):
