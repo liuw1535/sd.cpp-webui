@@ -60,6 +60,12 @@ This WebUI, by using **stable-diffusion.cpp** as its core, supports a large numb
   4. Access the WebUI with the browser at `http://localhost:7860/`.
 
 
+## One page per tab (experimental)
+
+By default the whole WebUI is one page with every tab in it, which the browser has to build completely before showing anything. Start it with `--pages` (for example `./sdcpp_webui.sh --pages`) to make every tab a page of its own instead: the page you open is shown right away, and the others are built behind it while you are already using it.
+
+It is experimental because it relies on parts of Gradio that are not documented. See [`docs/pages.md`](https://github.com/daniandtheweb/sd.cpp-webui/blob/master/docs/pages.md) for what changes and what to expect.
+
 ## Extensions
 
 Extensions add features without touching the app. They are off by default: start the WebUI with `--extensions` to enable them (for example `./sdcpp_webui.sh --extensions`).

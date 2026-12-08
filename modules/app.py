@@ -3,14 +3,23 @@
 import argparse
 import json
 import os
+import re
 import sys
 import warnings
 
 import gradio as gr
 
 from modules.extensions.loader import load_extensions
-from modules.extensions.ui import render_extension_tabs, render_extensions_info
+from modules.extensions.ui import (
+    extension_tabs,
+    has_extensions,
+    render_extension_tab,
+    render_extension_tabs,
+    render_extensions_info,
+    render_extensions_info_content,
+)
 from modules.interfaces.common.gallery_tab import (
+    SYNC_JS,
     cpy_2_any2video_btn,
     cpy_2_img2img_btn,
     cpy_2_imgedit_btn,
@@ -26,9 +35,14 @@ from modules.interfaces.common.gallery_tab import (
     txt2img_ctrl,
 )
 from modules.interfaces.common.models_tab import models_block
-from modules.interfaces.common.settings_tab import restart_btn, settings_block
+from modules.interfaces.common.settings_tab import (
+    bind_saving,
+    restart_btn,
+    settings_block,
+)
 from modules.settings import ConfigManager
 from modules.ui.constants import FIELDS, SAMPLERS, SCHEDULERS
+from modules.utils import pages
 from modules.utils.decrypted_image_server import register_decrypted_image_route
 from modules.utils.sdcpp_utils import restart_server
 from modules.utils.ui_events import GALLERY_CSS, RESYNC_JS
@@ -70,8 +84,9 @@ def _is_within(real_path: str, base_real_path: str) -> bool:
 
 
 def build_page_js(scheme: str):
-    """On-page-load JS: forces the color scheme and resyncs the
-    generation outputs when the page becomes visible again.
+    """On-page-load JS: forces the color scheme, resyncs the
+    generation outputs when the page becomes visible again and keeps
+    the Gallery in sync with its folder.
     Gradio dark mode is a 'dark' class on <body> (light/dark CSS vars
     are both served), so no reload is needed."""
     scheme = str(scheme or 'system').lower()
@@ -81,7 +96,15 @@ def build_page_js(scheme: str):
         action = "document.body.classList.remove('dark');"
     else:
         action = ""
-    return f"function refresh() {{\n    {action}\n{RESYNC_JS}}}"
+    resync = RESYNC_JS + SYNC_JS
+    if pages.ENABLED:
+        # Every page runs this, all in the same document: Gradio sets
+        # the color scheme again for each, but one resync is enough
+        resync = (
+            "if (!window.sdcppResync) {\n"
+            f"window.sdcppResync = true;{resync}}}\n"
+        )
+    return f"function refresh() {{\n    {action}\n{resync}}}"
 
 
 warnings.filterwarnings("ignore", message=".*HTTP_422_UNPROCESSABLE_ENTITY.*")
@@ -248,69 +271,49 @@ def load_tab_modules(server):
                 v2v=any2video_tab, up=upscale_tab, cvt=convert_tab)
 
 
-def render_server_ui(m):
+def mode_tabs(server, m):
+    """The (title, id, block) of the app's own tabs, in order."""
     t2i, i2i, ie, v2v, up = m['t2i'], m['i2i'], m['ie'], m['v2v'], m['up']
-    gr.Markdown("# <center>sd.cpp-webui - server</center>")
-    with gr.Tabs() as tabs:
-        with gr.TabItem("txt2img", id="txt2img"):
-            t2i.txt2img_server_block.render()
-        with gr.TabItem("img2img", id="img2img"):
-            i2i.img2img_server_block.render()
-        with gr.TabItem("imgedit", id="imgedit"):
-            ie.imgedit_server_block.render()
-        with gr.TabItem("any2video", id="any2video"):
-            v2v.any2video_server_block.render()
-        with gr.TabItem("Gallery", id="gallery") as gallery_tab:
-            gallery_block.render()
-        with gr.TabItem("Upscaler", id="upscale"):
-            up.upscale_server_block.render()
-        with gr.TabItem("Models", id="models"):
-            models_block.render()
-        render_extension_tabs()
-        with gr.TabItem("Settings", id="settings"):
-            settings_block.render()
-        render_extensions_info()
-
-    return tabs, gallery_tab, {
-        't2i': t2i.txt2img_server_params,
-        'i2i': i2i.img2img_server_params,
-        'i2i_inp': i2i.img_inp_img2img_server,
-        'ie_width': ie.width_imgedit_server,
-        'ie_height': ie.height_imgedit_server,
-        'ie_ref': ie.ref_img_imgedit_server,
-        'v2v': v2v.any2video_server_params,
-        'v2v_inp': v2v.img_inp_any2video_server,
-        'up': up.img_inp_upscale_server,
-    }
+    if server:
+        return [
+            ("txt2img", "txt2img", t2i.txt2img_server_block),
+            ("img2img", "img2img", i2i.img2img_server_block),
+            ("imgedit", "imgedit", ie.imgedit_server_block),
+            ("any2video", "any2video", v2v.any2video_server_block),
+            ("Gallery", "gallery", gallery_block),
+            ("Upscaler", "upscale", up.upscale_server_block),
+            ("Models", "models", models_block),
+            ("Settings", "settings", settings_block),
+        ]
+    return [
+        ("txt2img", "txt2img", t2i.txt2img_block),
+        ("img2img", "img2img", i2i.img2img_block),
+        ("imgedit", "imgedit", ie.imgedit_block),
+        ("any2video", "any2video", v2v.any2video_block),
+        ("Gallery", "gallery", gallery_block),
+        ("Upscaler", "upscale", up.upscale_block),
+        ("Checkpoint Converter", "convert", m['cvt'].convert_block),
+        ("Models", "models", models_block),
+        ("Settings", "settings", settings_block),
+    ]
 
 
-def render_cli_ui(m):
-    t2i, i2i, ie, v2v, up, cvt = (
-        m['t2i'], m['i2i'], m['ie'], m['v2v'], m['up'], m['cvt'])
-    gr.Markdown("# <center>sd.cpp-webui - cli</center>")
-    with gr.Tabs() as tabs:
-        with gr.TabItem("txt2img", id="txt2img"):
-            t2i.txt2img_block.render()
-        with gr.TabItem("img2img", id="img2img"):
-            i2i.img2img_block.render()
-        with gr.TabItem("imgedit", id="imgedit"):
-            ie.imgedit_block.render()
-        with gr.TabItem("any2video", id="any2video"):
-            v2v.any2video_block.render()
-        with gr.TabItem("Gallery", id="gallery") as gallery_tab:
-            gallery_block.render()
-        with gr.TabItem("Upscaler", id="upscale"):
-            up.upscale_block.render()
-        with gr.TabItem("Checkpoint Converter", id="convert"):
-            cvt.convert_block.render()
-        with gr.TabItem("Models", id="models"):
-            models_block.render()
-        render_extension_tabs()
-        with gr.TabItem("Settings", id="settings"):
-            settings_block.render()
-        render_extensions_info()
-
-    return tabs, gallery_tab, {
+def copy_targets(server, m):
+    """The components the Gallery's "Copy to" buttons fill."""
+    t2i, i2i, ie, v2v, up = m['t2i'], m['i2i'], m['ie'], m['v2v'], m['up']
+    if server:
+        return {
+            't2i': t2i.txt2img_server_params,
+            'i2i': i2i.img2img_server_params,
+            'i2i_inp': i2i.img_inp_img2img_server,
+            'ie_width': ie.width_imgedit_server,
+            'ie_height': ie.height_imgedit_server,
+            'ie_ref': ie.ref_img_imgedit_server,
+            'v2v': v2v.any2video_server_params,
+            'v2v_inp': v2v.img_inp_any2video_server,
+            'up': up.img_inp_upscale_server,
+        }
+    return {
         't2i': t2i.txt2img_params,
         'i2i': i2i.img2img_params,
         'i2i_inp': i2i.img_inp_img2img,
@@ -323,9 +326,65 @@ def render_cli_ui(m):
     }
 
 
-def bind_ui_events(tabs, gallery_tab, gallery_loaded_state, ui):
-    common_inputs = [info_params[f] for f in FIELDS]
+def render_tabs_ui(server, m):
+    """Render the whole app as the tabs of one page."""
+    mode = "server" if server else "cli"
+    gr.Markdown(f"# <center>sd.cpp-webui - {mode}</center>")
+    with gr.Tabs() as tabs:
+        for title, tab_id, block in mode_tabs(server, m):
+            if tab_id == "settings":
+                render_extension_tabs()
+            with gr.TabItem(title, id=tab_id) as tab:
+                block.render()
+            if tab_id == "gallery":
+                gallery_tab = tab
+        render_extensions_info()
 
+    return tabs, gallery_tab, copy_targets(server, m)
+
+
+def copy_bindings(ui):
+    """
+    The Gallery's "Copy to" buttons, as
+    (button, tab id, function, inputs, components it fills).
+    """
+    common_inputs = [info_params[f] for f in FIELDS]
+    t2i_params, i2i_params, v2v_params = ui['t2i'], ui['i2i'], ui['v2v']
+    return [
+        (
+            cpy_2_txt2img_btn, "txt2img",
+            create_copy_fn("txt2img", FIELDS),
+            common_inputs,
+            [t2i_params[f] for f in FIELDS],
+        ),
+        (
+            cpy_2_img2img_btn, "img2img",
+            create_copy_fn("img2img", FIELDS + ['input_image']),
+            common_inputs + [path_info],
+            [i2i_params[f] for f in FIELDS] + [ui['i2i_inp']],
+        ),
+        (
+            cpy_2_imgedit_btn, "imgedit",
+            copy_to_imgedit,
+            [info_params['width'], info_params['height'], path_info],
+            [ui['ie_width'], ui['ie_height'], ui['ie_ref']],
+        ),
+        (
+            cpy_2_any2video_btn, "any2video",
+            create_copy_fn("any2video", FIELDS + ['input_image']),
+            common_inputs + [path_info],
+            [v2v_params[f] for f in FIELDS] + [ui['v2v_inp']],
+        ),
+        (
+            cpy_2_upscale_btn, "upscale",
+            create_copy_fn("upscale"),
+            [path_info],
+            [ui['up']],
+        ),
+    ]
+
+
+def bind_ui_events(tabs, gallery_tab, gallery_loaded_state, ui):
     gallery_tab.select(
         fn=lazy_load_gallery,
         inputs=[gallery_loaded_state, def_page, txt2img_ctrl],
@@ -334,50 +393,116 @@ def bind_ui_events(tabs, gallery_tab, gallery_loaded_state, ui):
         ]
     )
 
-    t2i_params = ui['t2i']
-    i2i_params = ui['i2i']
-    i2i_inp = ui['i2i_inp']
-    ie_width = ui['ie_width']
-    ie_height = ui['ie_height']
-    ie_ref = ui['ie_ref']
-    v2v_params = ui['v2v']
-    v2v_inp = ui['v2v_inp']
-
-    # Copy data from gallery image to txt2img.
-    cpy_2_txt2img_btn.click(
-        create_copy_fn("txt2img", FIELDS),
-        inputs=common_inputs,
-        outputs=[tabs] + [t2i_params[f] for f in FIELDS]
-    )
-    # Copy data from gallery image to img2img.
-    cpy_2_img2img_btn.click(
-        create_copy_fn("img2img", FIELDS + ['input_image']),
-        inputs=common_inputs + [path_info],
-        outputs=[tabs] + [i2i_params[f] for f in FIELDS] + [i2i_inp]
-    )
-    # Copy data from gallery image to imgedit
-    cpy_2_imgedit_btn.click(
-        copy_to_imgedit,
-        inputs=[info_params['width'], info_params['height'], path_info],
-        outputs=[tabs, ie_width, ie_height, ie_ref]
-    )
-    # Copy data from gallery image to any2video.
-    cpy_2_any2video_btn.click(
-        create_copy_fn("any2video", FIELDS + ['input_image']),
-        inputs=common_inputs + [path_info],
-        outputs=[tabs] + [v2v_params[f] for f in FIELDS] + [v2v_inp]
-    )
-    cpy_2_upscale_btn.click(
-        create_copy_fn("upscale"),
-        inputs=[path_info],
-        outputs=[tabs, ui['up']]
-    )
+    # Copy data from a gallery image to a tab, and switch to it.
+    for button, _tab_id, copy_fn, inputs, targets in copy_bindings(ui):
+        button.click(copy_fn, inputs=inputs, outputs=[tabs, *targets])
 
     restart_btn.click(
         fn=restart_server,
         inputs=[],
         outputs=[]
     )
+
+    # The defaults that changed, to the settings of every tab
+    for saved in bind_saving():
+        saved.then(
+            pages.taken_all, inputs=None, outputs=pages.receivers(),
+            show_progress="hidden"
+        )
+
+
+def bind_page_copies(ui):
+    """
+    The "Copy to" buttons when every tab is a page: the values are
+    handed over to the page, which the shell then opens and which
+    takes them.
+    """
+    def hand_over(tab_id, copy_fn, targets):
+        def run(request: gr.Request, *args):
+            # The first value would switch the tab; an image that is
+            # not selected is no image, not an empty path
+            values = [
+                None if isinstance(target, gr.Image) and not value
+                else value
+                for target, value in zip(targets, copy_fn(*args)[1:])
+            ]
+            pages.hand_over(tab_id, targets, values, request)
+        return run
+
+    for button, tab_id, copy_fn, inputs, targets in copy_bindings(ui):
+        button.click(
+            hand_over(tab_id, copy_fn, targets), inputs=inputs, outputs=None
+        ).then(
+            fn=None, inputs=None, outputs=None,
+            js=pages.receive_js(tab_id)
+        )
+
+
+def build_tabs(server, m):
+    """Build the app as one page, with every tab in it."""
+    with gr.Blocks(title="sd.cpp-webui") as sdcpp:
+        gallery_loaded_state = gr.State(value=False)
+        tabs, gallery_tab, ui = render_tabs_ui(server, m)
+        bind_ui_events(tabs, gallery_tab, gallery_loaded_state, ui)
+    return sdcpp
+
+
+def _extension_page_path(title: str, index: int) -> str:
+    """A safe route path for an extension tab, never colliding with built-ins."""
+    slug = re.sub(r'[^a-z0-9]+', '-', title.lower()).strip('-')
+    return f"ext-{slug or index}"
+
+
+def build_pages(server, m):
+    """
+    Build the app with every tab as a page of its own (--pages). The
+    main page stays empty: it becomes the shell that shows the others
+    (see pages.shell_head).
+    """
+    ui = copy_targets(server, m)
+
+    with gr.Blocks(title="sd.cpp-webui") as sdcpp:
+        pass
+
+    with pages.built_once(sdcpp):
+        for title, tab_id, block in mode_tabs(server, m):
+            if tab_id == "settings":
+                for index, (ext_title, render) in enumerate(
+                    extension_tabs(), start=1
+                ):
+                    with sdcpp.route(
+                        ext_title, _extension_page_path(ext_title, index)
+                    ):
+                        render_extension_tab(ext_title, render)
+            with sdcpp.route(title, tab_id):
+                block.render()
+                if tab_id == "gallery":
+                    sdcpp.load(
+                        fn=gallery_manager.reload_gallery,
+                        inputs=[def_page, txt2img_ctrl],
+                        outputs=[gallery, page_num_select]
+                    )
+                    bind_page_copies(ui)
+                elif tab_id == "settings":
+                    restart_btn.click(
+                        fn=restart_server, inputs=[], outputs=[])
+                    # The defaults that changed, to every page
+                    for saved in bind_saving():
+                        saved.then(
+                            fn=None, inputs=None, outputs=None,
+                            js=pages.take_js()
+                        )
+
+        if has_extensions():
+            with sdcpp.route("Extensions", "extensions"):
+                render_extensions_info_content()
+
+    return sdcpp
+
+
+def shell_pages(sdcpp):
+    """The (path, title) of the pages the shell shows, in order."""
+    return [(path, title) for path, title, _shown in sdcpp.pages if path]
 
 
 def sdcpp_launch(
@@ -387,7 +512,6 @@ def sdcpp_launch(
 ):
     """Logic for launching sdcpp based on arguments"""
     launch_args = build_launch_args(listen, share, autostart, credentials)
-    page_js = build_page_js(config.get('def_color_scheme'))
 
     if insecure_dir:
         launch_args["allowed_paths"] = get_allowed_paths(
@@ -395,21 +519,17 @@ def sdcpp_launch(
         )
 
     # Must happen before entering the main block's context; see
-    # load_tab_modules for why. The .render() calls stay inside it.
+    # load_tab_modules for why.
     tab_modules = load_tab_modules(server)
 
-    with gr.Blocks(
-        title="sd.cpp-webui"
-    ) as sdcpp:
+    build = build_pages if pages.ENABLED else build_tabs
+    sdcpp = build(server, tab_modules)
 
-        gallery_loaded_state = gr.State(value=False)
-
-        if server:
-            tabs, gallery_tab, ui = render_server_ui(tab_modules)
-        else:
-            tabs, gallery_tab, ui = render_cli_ui(tab_modules)
-
-        bind_ui_events(tabs, gallery_tab, gallery_loaded_state, ui)
+    page_js = build_page_js(config.get('def_color_scheme'))
+    if pages.ENABLED:
+        launch_args["head"] = pages.shell_head(shell_pages(sdcpp))
+        # The pages are served once the app is there
+        launch_args["prevent_thread_lock"] = True
 
     # Serves the encrypted images decrypted, in memory, on the app the
     # launch call below was given (see _app)
@@ -417,11 +537,16 @@ def sdcpp_launch(
 
     # Pass the arguments to sdcpp.launch with argument unpacking
     sdcpp.launch(
-        css="footer {visibility: hidden}" + GALLERY_CSS,
+        css="footer {visibility: hidden}" + GALLERY_CSS + (
+            pages.PAGES_CSS if pages.ENABLED else ""
+        ),
         theme=theme or "default", js=page_js,
         _app=sdcpp.app,
         **launch_args
     )
+    if pages.ENABLED:
+        pages.serve(sdcpp)
+        sdcpp.block_thread()
 
 
 def main():
@@ -473,6 +598,12 @@ def main():
         action='store_true',
         help='Enable extensions: install their requirements and load '
              'them from the extensions folder'
+    )
+    parser.add_argument(
+        '--pages',
+        action='store_true',
+        help='Open every tab as a page of its own (faster page loads, '
+             'experimental)'
     )
     args = parser.parse_args()
 

@@ -20,6 +20,7 @@ from modules.extensions.host import (
 )
 from modules.shared_instance import model_state, sd_choices
 from modules.ui.progress import progress_update
+from modules.utils import live_defaults, pages
 from modules.utils.sdcpp_utils import get_cached_devices, refresh_device_cache
 
 # Populate the device cache on the first launch (mirrors sd_choices)
@@ -477,6 +478,11 @@ def bind_generation_pipeline(
         visible="hidden",
         elem_id=f"gen-resync-{tab_id}",
         elem_classes=["gen-resync"]
+    )
+
+    pages.receive(generation_tab(tab_id), ordered_components)
+    live_defaults.follow(
+        generation_tab(tab_id), ordered_keys, ordered_components
     )
 
     def enqueue_job(*args):

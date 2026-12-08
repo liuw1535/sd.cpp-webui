@@ -11,6 +11,7 @@ from modules.shared_instance import config, subprocess_manager
 from modules.ui.constants import LOG_LEVEL, RELOAD_SYMBOL, SWITCH_V_SYMBOL
 from modules.ui.environment import create_env_ui
 from modules.ui.progress import create_progress_bar
+from modules.utils import live_defaults, pages
 from modules.utils.image_utils import size_updater, switch_sizes
 from modules.utils.ui_events import (
     OUTPUT_GALLERY_CLASS,
@@ -193,6 +194,11 @@ with gr.Blocks() as upscale_block:
     }
 
     ordered_keys, ordered_components = get_ordered_inputs(inputs_map)
+
+    # The image comes from the Gallery. The initial size is the one of
+    # the image, so it does not follow the default size.
+    pages.receive('upscale', ordered_components)
+    live_defaults.follow('upscale', ordered_keys, ordered_components)
 
     def upscale_wrapper(*args):
         """

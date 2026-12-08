@@ -44,11 +44,8 @@ def ensure_loaded():
     load_extensions(config)
 
 
-def render_extension_tabs():
-    """
-    Render the tabs extensions added, each in its own TabItem.
-    Must be called inside a gr.Tabs block, before the Settings tab.
-    """
+def extension_tabs():
+    """The (title, render) of the tabs extensions added, once each."""
     ensure_loaded()
     seen = set()
     for title, render in registered_tabs():
@@ -56,6 +53,23 @@ def render_extension_tabs():
             print(f"Skipping duplicate tab: {title!r}")
             continue
         seen.add(title)
+        yield title, render
+
+
+def render_extension_tab(title: str, render):
+    """Render the content of an extension tab, reporting its failure."""
+    try:
+        render()
+    except (Exception, SystemExit):
+        report_error(f"Failed to render tab {title!r}")
+
+
+def render_extension_tabs():
+    """
+    Render the tabs extensions added, each in its own TabItem.
+    Must be called inside a gr.Tabs block, before the Settings tab.
+    """
+    for title, render in extension_tabs():
         try:
             with gr.TabItem(title):
                 render()
@@ -275,19 +289,29 @@ def render_extensions_info():
     extensions declared. Only when there is an extension. Must be called
     inside a gr.Tabs block, after Settings.
     """
-    ensure_loaded()
-    if not extensions():
+    if not has_extensions():
         return
     with gr.TabItem("Extensions", id="extensions"):
-        gr.HTML(
-            f'<style>{INFO_CSS}</style>'
-            '<table class="ext-table"><thead><tr>'
-            '<th>Extension</th><th>Version</th><th>API</th><th>Author</th>'
-            '<th>URL</th><th>Description</th><th>Dependencies</th>'
-            '<th>Hosts</th>'
-            '<th>Status</th>'
-            f'</tr></thead><tbody>{_info_rows()}</tbody></table>'
-        )
-        for ext in registered_settings():
-            _render_settings(ext)
-        _render_downloads()
+        render_extensions_info_content()
+
+
+def has_extensions() -> bool:
+    """Whether there is an extension to list."""
+    ensure_loaded()
+    return bool(extensions())
+
+
+def render_extensions_info_content():
+    """Render what the Extensions tab shows."""
+    gr.HTML(
+        f'<style>{INFO_CSS}</style>'
+        '<table class="ext-table"><thead><tr>'
+        '<th>Extension</th><th>Version</th><th>API</th><th>Author</th>'
+        '<th>URL</th><th>Description</th><th>Dependencies</th>'
+        '<th>Hosts</th>'
+        '<th>Status</th>'
+        f'</tr></thead><tbody>{_info_rows()}</tbody></table>'
+    )
+    for ext in registered_settings():
+        _render_settings(ext)
+    _render_downloads()

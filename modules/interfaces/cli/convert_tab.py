@@ -7,6 +7,7 @@ from modules.loader import get_models, model_choice, reload_models
 from modules.shared_instance import config, subprocess_manager
 from modules.ui.constants import LOG_LEVEL, MODELS, QUANTS, RELOAD_SYMBOL
 from modules.ui.progress import create_progress_bar
+from modules.utils import live_defaults, pages
 from modules.utils.ui_events import get_ordered_inputs
 
 with gr.Blocks() as convert_block:
@@ -143,6 +144,9 @@ with gr.Blocks() as convert_block:
                     )
 
     ordered_keys, ordered_components = get_ordered_inputs(inputs_map)
+
+    pages.receive('convert', ordered_components)
+    live_defaults.follow('convert', ordered_keys, ordered_components)
 
     def convert_wrapper(*args):
         """

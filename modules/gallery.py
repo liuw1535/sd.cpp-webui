@@ -64,6 +64,8 @@ class GalleryManager:
         self.selected_media_index_on_page: int | None = None
         self.selected_media_global_index: int | None = None
         self.current_media_path: str | None = None
+        # Whether the selected media is shown enlarged
+        self.preview_open: bool = False
 
     def _get_current_dir(self) -> str:
         """
@@ -82,14 +84,11 @@ class GalleryManager:
             return config.get_or_create_dir(MEDIA_DIRS[self.ctrl])
         return config.get_or_create_dir(MEDIA_DIRS[0])
 
-    def _get_sorted_files(self) -> list[str]:
-        """
-        Gets all image files from the current directory,
-        sorted by creation time.
-        """
+    def _list_files(self) -> list[str]:
+        """The media files of the current directory, in no order."""
         media_dir = self._get_current_dir()
         try:
-            files = [
+            return [
                 os.path.join(media_dir, f)
                 for f in os.listdir(media_dir)
                 if f.lower().endswith(MEDIA_EXTENSIONS)
@@ -97,6 +96,8 @@ class GalleryManager:
         except (FileNotFoundError, OSError):
             return []
 
+    def _sort_files(self, files: list[str]) -> list[str]:
+        """Sort a list of media paths according to the current sort order."""
         if self.sort_order == "Date (Newest First)":
             return sorted(files, key=_ctime, reverse=True)
         elif self.sort_order == "Name (A-Z)":
@@ -107,6 +108,13 @@ class GalleryManager:
             # Default: Date (Oldest First)
             return sorted(files, key=_ctime)
 
+    def _get_sorted_files(self) -> list[str]:
+        """
+        Gets all image files from the current directory,
+        sorted by creation time.
+        """
+        return self._sort_files(self._list_files())
+
     @staticmethod
     def _total_pages(total_items: int) -> int:
         """Number of gallery pages, at least one."""
@@ -115,7 +123,8 @@ class GalleryManager:
     def reload_gallery(
         self, page_num: int = 1, ctrl_inp: int | None = None,
         sort_inp: str | None = None, selected_index: int | None = None,
-        request: gr.Request | None = None
+        request: gr.Request | None = None,
+        *, _files: list[str] | None = None,
     ) -> tuple[gr.update, int]:
         """Reloads the gallery block to a specific page."""
 
@@ -125,7 +134,7 @@ class GalleryManager:
         if ctrl_inp is not None:
             self.ctrl = int(ctrl_inp)
 
-        files = self._get_sorted_files()
+        files = self._get_sorted_files() if _files is None else _files
         self.files = files
         total_pages = self._total_pages(len(files))
 
@@ -177,6 +186,9 @@ class GalleryManager:
         if selected_index is None:
             self.selected_media_index_on_page = None
             self.current_media_path = None
+            self.preview_open = False
+        else:
+            self.preview_open = True
 
         return (
             gr.Gallery(
@@ -186,6 +198,48 @@ class GalleryManager:
             ),
             self.page_num
         )
+
+    def sync(
+        self, request: gr.Request | None = None
+    ) -> tuple[Any, Any]:
+        """
+        Follows the folder: shows the media added to it or removed from
+        it since the last reload, on the same page. Nothing is updated
+        when the folder is unchanged. The selected media stays selected
+        as long as it is still on the page.
+        """
+        listed = self._list_files()
+        if set(listed) == set(self.files):
+            return gr.skip(), gr.skip()
+
+        selected = self.current_media_path
+        was_open = self.preview_open
+
+        files = self._sort_files(listed)
+        page_num = min(self.page_num, self._total_pages(len(files)))
+        start_index = (page_num - 1) * PAGE_SIZE
+        page_files = files[start_index:start_index + PAGE_SIZE]
+        index = page_files.index(selected) if selected in page_files else None
+
+        # An index opens the preview: one that was closed stays closed
+        result = self.reload_gallery(
+            page_num=page_num,
+            selected_index=index if was_open else None,
+            request=request,
+            _files=files,
+        )
+        if index is None:
+            self.selected_media_global_index = None
+            self.preview_open = False
+        else:
+            self.selected_media_index_on_page = index
+            self.selected_media_global_index = start_index + index
+            self.current_media_path = selected
+        return result
+
+    def close_preview(self) -> None:
+        """The selected media is no longer shown enlarged."""
+        self.preview_open = False
 
     def _navigate_page(
         self, direction: int, request: gr.Request | None = None
@@ -282,6 +336,7 @@ class GalleryManager:
             )
 
         self.current_media_path = self.files[self.selected_media_global_index]
+        self.preview_open = True
 
         return self._read_media_info()
 

@@ -19,6 +19,33 @@ ext_actions = registered_gallery_actions()
 gallery_manager = GalleryManager()
 info_params = {}
 
+# Keeps the Gallery in sync with its folder: clicks the sync button when
+# the Gallery comes into view, and every SYNC_SECONDS while it is in view
+SYNC_SECONDS = 2
+SYNC_JS = """
+    setInterval(() => {
+        const view = document.getElementById('gallery-view');
+        const shown = document.visibilityState === 'visible' && !!view && (
+            view.checkVisibility
+                ? view.checkVisibility({visibilityProperty: true})
+                : view.offsetParent !== null
+        );
+        const state = window.sdcppGallerySync ??= {shown: false, last: 0};
+        const due = Date.now() - state.last >= __SECONDS__ * 1000;
+        if (shown && (!state.shown || due)) {
+            const el = document.getElementById('gallery-sync');
+            const btn = el && (
+                el.tagName === 'BUTTON' ? el : el.querySelector('button')
+            );
+            if (btn) {
+                btn.click();
+                state.last = Date.now();
+            }
+        }
+        state.shown = shown;
+    }, 250);
+""".replace('__SECONDS__', str(SYNC_SECONDS))
+
 
 with gr.Blocks() as gallery_block:
     # Controls
@@ -95,7 +122,12 @@ with gr.Blocks() as gallery_block:
                 object_fit="contain",
                 height="auto",
                 fit_columns=False,
-                scale=2
+                scale=2,
+                elem_id="gallery-view"
+            )
+            # Clicked by SYNC_JS while the Gallery is in view
+            sync_btn = gr.Button(
+                value="Sync", visible="hidden", elem_id="gallery-sync"
             )
             with gr.Row():
                 sort_order = gr.Radio(
@@ -246,6 +278,17 @@ with gr.Blocks() as gallery_block:
         gallery_manager.get_media_info,
         inputs=[],
         outputs=param_ctrls + [path_info, img_info_txt, convert_to_mp4_btn]
+    )
+
+    gallery.preview_close(
+        gallery_manager.close_preview, inputs=[], outputs=[],
+        show_progress="hidden", queue=False
+    )
+
+    sync_btn.click(
+        gallery_manager.sync, inputs=[], outputs=nav_outputs,
+        show_progress="hidden", queue=False,
+        api_visibility="undocumented"
     )
 
     txt2img_btn.click(

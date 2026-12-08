@@ -7,6 +7,7 @@ from modules.loader import get_models, reload_models
 from modules.shared_instance import config
 from modules.ui.constants import RELOAD_SYMBOL
 from modules.ui.progress import create_progress_bar
+from modules.utils import pages
 from modules.utils.ui_events import OUTPUT_GALLERY_CLASS, get_ordered_inputs
 
 with gr.Blocks() as upscale_server_block:
@@ -98,6 +99,9 @@ with gr.Blocks() as upscale_server_block:
         'in_output': output,
     }
     ordered_keys, ordered_components = get_ordered_inputs(inputs_map)
+
+    # The image comes from the Gallery
+    pages.receive('upscale', ordered_components)
 
     def upscale_wrapper(*args):
         """Upscale with the UI inputs, on the running server."""

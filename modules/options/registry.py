@@ -893,6 +893,11 @@ def config_key_map() -> dict[str, str]:
     return {o.ui_key: o.config_key for o in OPTIONS if o.mapped}
 
 
+def default_key_map() -> dict[str, str]:
+    """'in_<name>' -> 'def_<name>' of every option, mapped or not."""
+    return {o.ui_key: o.config_key for o in OPTIONS}
+
+
 def path_mappings() -> dict[str, list[str]]:
     """Config folder key -> the UI keys of the models inside it."""
     mappings: dict[str, list[str]] = {}

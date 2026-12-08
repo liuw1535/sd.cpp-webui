@@ -19,6 +19,7 @@ Options:
                              Expected format: {"username1": "password1", "username2": "password2"}
     --allow-insecure-dir:    Allows the usage of external or linked directories based on config.json
     --extensions             Enable extensions (asks before installing their requirements)
+    --pages                  Open every tab as a page of its own (faster page loads, experimental)
 
 EOF
 exit "${1:-0}"
@@ -32,7 +33,7 @@ for arg in "$@"; do
     --server)
       SERVER_MODE=1
       ;;
-    --listen|--share|--autostart|--credentials|--allow-insecure-dir|--extensions)
+    --listen|--share|--autostart|--credentials|--allow-insecure-dir|--extensions|--pages)
       ;;
     *)
       printf "Error: Unknown command parameter: %s\n" "$arg" >&2
